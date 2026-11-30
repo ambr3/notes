@@ -1,22 +1,9 @@
 /* ------------------------------------------------------------------- i18n
-   English is the base dictionary and the fallback for any missing key.
-
-   Only English is complete. The other locales below cover the navigation,
-   editing, and export surfaces; they are drafts and should be reviewed by a
-   native speaker before shipping. Adding a language means adding one object
-   to DICTIONARIES with the same keys; nothing else needs to change. */
-/* Strings live in one dictionary so translating the app means adding an object
-   here, not hunting through the code. English is the only complete locale and
-   is the fallback for any missing key.
-
-   Drafts for German, Spanish, French, Italian, Dutch and Portuguese were
-   removed: each covered only about half the keys, so the UI rendered as a mix
-   of translated and English screens, which is worse than a consistent English
-   interface. To bring a language back, add a locale object here with the same
-   keys and list it in LOCALE_NAMES. */
+   Strings live in one dictionary so translating the app means adding an object
+   here, not hunting through the code. English is the base locale and fallback
+   for any missing key. */
 const DICTIONARIES = {
   en: {
-    app_name: "Seclusa Notes",
     tab_notes: "Notes", tab_archive: "Archive", tab_trash: "Trash",
     action_search: "Search", action_menu: "Menu", action_new_note: "New note",
     action_back: "Back", action_pin: "Pin note", action_convert: "Cycle note type",
@@ -55,7 +42,6 @@ const DICTIONARIES = {
     reminder_mark_done: "Mark as done", reminder_postpone: "Postpone 1 day",
     reminder_remove: "Remove reminder",
     recurrence_daily: "Daily", recurrence_weekdays: "Weekdays", recurrence_weekends: "Weekends",
-    toast_export_failed: "Import failed.",
     toast_archived: "Archived", toast_unarchived: "Moved back to notes",
     toast_moved_to_trash: "Moved to trash", toast_deleted_forever: "Deleted permanently",
     toast_erased: "All notes erased", toast_imported: "Imported",
@@ -85,6 +71,8 @@ const DICTIONARIES = {
     toast_encryption_unavailable: "Encryption is unavailable in this browser.",
     note_reminders_limit: "Reminders can only fire while this app is open. Anything due while it was closed is shown the next time you open it.",
     dialog_erase_title: "Erase everything?", dialog_erase_ok: "Erase",
+    dialog_import_other_title: "Import this file?",
+    dialog_import_other_body: "This file does not carry the Seclusa Notes backup header. Import its notes anyway?",
     dialog_password_title: "Set a password", dialog_password_body:
       "The export is encrypted with this password. There is no way to recover the notes without it.",
     dialog_password_confirm_title: "Confirm password", dialog_password_mismatch:
@@ -101,14 +89,9 @@ const DICTIONARIES = {
 };
 
 
-const LOCALE_NAMES = { en: "English" };
-
-
 const i18n = {
   locale: "en",
   tag: "en",
-
-  available() { return Object.keys(DICTIONARIES).sort(); },
 
   setLocale(code) {
     // Only English ships, but an unknown code still resolves safely so a stale

@@ -32,27 +32,47 @@ const store = {
   emit() { for (const fn of this._listeners) fn(); },
 
   async load() {
+    await db.migrateLegacy();
     const notes = await db.getAll("notes");
     const labels = await db.getAll("labels");
     const meta = await db.getMeta("nextId");
-    // Re-check shape and drawings: IndexedDB is attacker-writable from the
-    // same origin, and older rows may predate the import validators.
+    // Re-check shape and drawings: IndexedDB is writable from the same origin,
+    // and older rows may predate current validators.
     this.notes = new Map();
     const dropNoteIds = [];
+    const needsOrder = [];
+    let minOrder = null;
     for (const raw of notes) {
       if (!raw || typeof raw !== "object") continue;
-      const n = raw;
+      const n = { ...raw };
       if (!Number.isSafeInteger(n.id) || n.id <= 0) {
         if (n.id !== undefined && n.id !== null) dropNoteIds.push(n.id);
         continue;
       }
+      const hasOrder = validOrder(n.order) !== null;
+      const hadLegacyRank = "rank" in n;
       if (!Array.isArray(n.labels)) n.labels = [];
       normalizeNote(n);
       if (n.type === TYPE.DRAW && n.metadata && n.metadata.kind === "draw") {
         n.metadata = { kind: "draw", data: validDrawing(n.metadata.data) };
       }
-      if (n.reminder && !reminderUsable(n.reminder)) n.reminder = null;
+      n.reminder = n.reminder ? normalizeReminder(n.reminder) : null;
+      if (hasOrder) {
+        if (minOrder === null || n.order < minOrder) minOrder = n.order;
+      } else {
+        needsOrder.push(n);
+      }
+      if (hadLegacyRank && hasOrder) db.put("notes", n).catch(() => {});
       this.notes.set(n.id, n);
+    }
+    if (needsOrder.length) {
+      needsOrder.sort((a, b) => (b.modified || 0) - (a.modified || 0) || b.id - a.id);
+      let cursor = minOrder === null ? 0 : minOrder - ORDER_STEP * needsOrder.length;
+      for (const n of needsOrder) {
+        n.order = cursor;
+        cursor += ORDER_STEP;
+        db.put("notes", n).catch(() => {});
+      }
     }
     this.labels = new Map();
     const dropLabelIds = [];
@@ -81,6 +101,7 @@ const store = {
   _inferNextId() {
     let max = 0;
     for (const id of this.notes.keys()) if (typeof id === "number" && id > max) max = id;
+    for (const id of this.labels.keys()) if (typeof id === "number" && id > max) max = id;
     return max + 1;
   },
   persistView() { db.setMetaSafe("view", this.view); },
@@ -91,30 +112,40 @@ const store = {
     return `hsl(${Math.abs(h) % 360} 55% 45%)`;
   },
 
-  /* A new note goes to the top of the manual order. It must get a rank that is
-   actually lower than every existing one: assigning the fixed INITIAL value
-   to every new note made them all share a rank, so manual sort fell back to
-   id order and drag-reordering could not separate them. */
-  lowestRank() {
+  lowestOrder() {
     let lowest = null;
     for (const n of this.notes.values()) {
       if (n.status === STATUS.DELETED) continue;
-      const r = rankOf(n);
-      if (lowest === null || r.compareTo(lowest) < 0) lowest = r;
+      const o = orderOf(n);
+      if (lowest === null || o < lowest) lowest = o;
     }
     return lowest;
   },
 
-  /* Returns the note that was written, allocating an id and rank if new. */
+  nextTopOrder() {
+    return orderBetween(null, this.lowestOrder());
+  },
+
+  /* Reassigns evenly spaced order values when repeated drags narrow a gap. */
+  async renumberOrder(sequence) {
+    const updated = sequence.map((n, i) => ({ ...n, order: i * ORDER_STEP }));
+    await db.tx(["notes"], "readwrite", (ns) => {
+      for (const n of updated) ns.put(n);
+    });
+    for (const n of updated) this.notes.set(n.id, n);
+    this.emit();
+  },
+
+  /* Returns the note that was written, allocating an id and order if new. */
   async put(note) {
-    normalizeNote(note);
+    const needsOrder = validOrder(note.order) === null;
     if (note.id === undefined || note.id === null || note.id === 0) {
       note.id = this.nextId++;
-      note.rank = FractionalIndex.insert(null, this.lowestRank()).toB64();
+      note.order = this.nextTopOrder();
+    } else if (needsOrder) {
+      note.order = this.nextTopOrder();
     }
-    if (!note.rank) {
-      note.rank = FractionalIndex.insert(null, this.lowestRank()).toB64();
-    }
+    normalizeNote(note);
     this.notes.set(note.id, note);
     await db.put("notes", note);
     db.setMetaSafe("nextId", this.nextId);
@@ -160,12 +191,11 @@ const store = {
     const now = Date.now();
     return this.put({
       id: 0, type: noteType, title: "", content: "", metadata: blankMetadata(),
-      added: now, modified: now, rank: null, status: STATUS.ACTIVE,
+      added: now, modified: now, order: null, status: STATUS.ACTIVE,
       pinned: PINNED.UNPINNED, labels: [], ...patch,
     });
   },
 
-  /* Notes that carry a reminder, matching getNotesWithReminder(). */
   withReminder() {
     const out = [];
     for (const n of this.notes.values()) {
@@ -174,9 +204,8 @@ const store = {
     return out;
   },
 
-  /* Skips past occurrences that have already elapsed and parks the reminder on
-     the next future one. Mirrors setNextNoteReminderAlarmInternal: a series
-     that has run out keeps its old value and shows as overdue. */
+  /* Advances elapsed recurring reminders to their next future occurrence.
+     A one-off or exhausted series stays on its last timestamp as overdue. */
   async catchUpReminders() {
     const now = Date.now();
     for (const note of this.withReminder()) {
@@ -185,7 +214,7 @@ const store = {
       let guard = 0;
       while (r.next <= now) {
         const next = findNextReminder(r);
-        if (next === r) break;      // not recurring, or the series is exhausted
+        if (next === r) break;
         r = next;
         if (++guard > 500) break;
       }
@@ -200,20 +229,15 @@ const store = {
   async setReminder(noteId, reminder) {
     const note = this.notes.get(noteId);
     if (!note) return null;
-    // A deleted note cannot hold a reminder, matching the Room model check.
     const clean = note.status === STATUS.DELETED ? null : reminder;
     const fresh = { ...note, reminder: clean, modified: Date.now() };
     this.notes.set(noteId, fresh);
     await db.put("notes", fresh);
-    // The editor keeps its own copy of the note. Without this the next flush
-    // writes that stale copy back and silently undoes the change made here.
     if (typeof syncEditorReminder === "function") syncEditorReminder(noteId, clean);
     this.emit();
     return fresh;
   },
 
-  /* A label filter that points at a deleted label would silently hide every
-     note, so it is dropped rather than applied. */
   pruneView() {
     if (this.view.label !== null && !this.labels.has(this.view.label)) {
       this.view.label = null;
@@ -237,7 +261,6 @@ const store = {
     const dir = this.view.dir === SORT_DIR.ASC ? 1 : -1;
     const field = this.view.field;
     out.sort((a, b) => {
-      // Pinned notes always float to the top of the current list.
       const pin = (b.pinned === PINNED.PINNED ? 1 : 0) - (a.pinned === PINNED.PINNED ? 1 : 0);
       if (pin !== 0) return pin;
       let r = 0;
@@ -246,7 +269,7 @@ const store = {
         if (r === 0) r = a.id - b.id;
       } else if (field === SORT_FIELD.ADDED) r = a.added - b.added;
       else if (field === SORT_FIELD.MODIFIED) r = a.modified - b.modified;
-      else r = rankOf(a).compareTo(rankOf(b));
+      else r = orderOf(a) - orderOf(b);
       return r === 0 ? a.id - b.id : r * dir;
     });
     return out;
@@ -255,33 +278,21 @@ const store = {
   counts() {
     const c = [0, 0, 0];
     for (const n of this.notes.values()) {
-      // An unrecognised status would index past the array and produce NaN,
-      // which would then render as a count of "NaN".
       if (n.status >= 0 && n.status < c.length) c[n.status]++;
     }
     return c;
   },
-
 };
 
 /* ------------------------------------------------------------- notifications
-   Honest limits of reminders in a PWA:
-
-   - A notification can only be shown while the app is running, or from a
-     service worker that something wakes. Browsers deliberately give web pages
-     no reliable timer, so a reminder cannot fire while the app is closed.
-   - Notification Triggers (showTrigger with a TimestampTrigger) would solve
-     this, but it is desktop-only and unavailable on Android.
-   - Therefore this app fires reminders while it is open, and on next launch
-     it catches up anything that elapsed in the meantime.
-
-   That is a real downgrade from the Android app, which uses AlarmManager with
-   exact alarms and fires whether or not the app is running. */
+   Browsers do not wake closed web apps on exact timers, so reminders fire
+   while the app is open and catch up elapsed reminders on next launch. */
 const reminders = {
   supported: typeof Notification !== "undefined",
   permission: typeof Notification !== "undefined" ? Notification.permission : "unsupported",
-  _timers: new Map(),   // noteId -> timeout id
-  _fired: new Set(),    // "noteId@next", so a catch-up run cannot double-notify
+  _timers: new Map(),
+  _refreshTimer: null,
+  _fired: new Set(),
 
   async requestPermission() {
     if (!this.supported) {
@@ -302,22 +313,36 @@ const reminders = {
     return result;
   },
 
-  /* setTimeout is capped because browsers clamp or drop very long delays.
-     Anything further out is picked up by the resume check instead. */
   MAX_DELAY: 6 * 60 * 60 * 1000,
 
   reschedule() {
     for (const id of this._timers.keys()) clearTimeout(this._timers.get(id));
     this._timers.clear();
+    if (this._refreshTimer) {
+      clearTimeout(this._refreshTimer);
+      this._refreshTimer = null;
+    }
     if (this.permission !== "granted") return;
     const now = Date.now();
+    let hasFar = false;
     for (const note of store.withReminder()) {
       const r = note.reminder;
       if (r.done || r.next <= now) continue;
       const delay = r.next - now;
-      if (delay > this.MAX_DELAY) continue;
+      if (delay > this.MAX_DELAY) {
+        hasFar = true;
+        continue;
+      }
       const id = setTimeout(() => { this.fire(note.id).catch(() => {}); }, delay + 250);
       this._timers.set(note.id, id);
+    }
+    if (hasFar) {
+      this._refreshTimer = setTimeout(() => {
+        this._refreshTimer = null;
+        this.catchUp().then(() => {
+          if (typeof render === "function") render();
+        }).catch(() => {});
+      }, this.MAX_DELAY);
     }
   },
 
@@ -330,14 +355,12 @@ const reminders = {
     this._fired.add(key);
     if (this._fired.size > 200) this._fired = new Set([...this._fired].slice(-100));
     this.show(note);
-    // Advance a recurring series; a one-off keeps its time and shows as overdue.
     const next = findNextReminder(r);
     if (next !== r) await store.setReminder(noteId, next);
     this.reschedule();
   },
 
-  /* The notification names no note, so the lock screen shows nothing from it.
-     Tapping it opens the note (see notificationclick in sw.js). */
+  /* The notification names no note, so the lock screen shows nothing private. */
   async show(note) {
     const title = tr("notify_reminder_title");
     const body = tr("notify_reminder_body");
@@ -351,29 +374,23 @@ const reminders = {
         });
         return;
       }
-    } catch (e) { /* fall through to the page-level API */ }
+    } catch (e) { /* fall through to page-level API */ }
     if (this.permission === "granted") {
       try {
         const n = new Notification(title, {
           body, tag: "note-" + note.id, icon: "icon-192.png",
           data: { noteId: note.id },
         });
-        // Page-level notifications never hit sw.js notificationclick.
         n.onclick = () => {
           try { window.focus(); } catch (e) { /* ignore */ }
           if (typeof openEditor === "function" && store.notes.has(note.id)) {
             openEditor(note.id);
           }
         };
-      } catch (e) { /* the platform refused; nothing useful to report */ }
+      } catch (e) { /* platform refused */ }
     }
   },
 
-  /* Called on launch and whenever the app returns to the foreground. Anything
-     whose time passed while the app was shut fires now, once.
-
-     Notify before advancing: catchUpReminders() would move a recurring series
-     into the future first, and the loop below would then skip it as not due. */
   async catchUp() {
     const now = Date.now();
     const overdue = [];
@@ -392,104 +409,21 @@ const reminders = {
     await store.catchUpReminders();
     this.reschedule();
   },
-
-  async markDone(noteId) {
-    const note = store.notes.get(noteId);
-    if (!note || !note.reminder) return;
-    await store.setReminder(noteId, markReminderDone(note.reminder));
-    this.reschedule();
-  },
-
-  async postpone(noteId, ms) {
-    const note = store.notes.get(noteId);
-    if (!note || !note.reminder) return;
-    try {
-      const moved = postponeReminder(note.reminder, note.reminder.next + ms);
-      await store.setReminder(noteId, moved);
-      this.reschedule();
-    } catch (e) {
-      toast(e.message);
-    }
-  },
 };
 
-/* ------------------------------------------------------- export / import */
-/* Mirrors the Android app's NotesData / NoteSurrogate schema exactly, so
-   exports round-trip between this app and the Android app. */
-function toSurrogate(note) {
-  const metadata = note.type === TYPE.LIST
-    ? JSON.stringify({ checked: note.metadata.checked })
-    : note.type === TYPE.DRAW
-      ? JSON.stringify({ kind: "draw", data: note.metadata.data })
-      : '"blank"';
-  const out = {
-    type: note.type, title: note.title, content: note.content, metadata,
-    added: fmtDate(note.added), modified: fmtDate(note.modified),
-    status: note.status, pinned: note.pinned,
-    labels: (Array.isArray(note.labels) ? note.labels : []).slice(),
-  };
-  if (note.rank) out.rank = note.rank;
-  if (note.reminder) out.reminder = reminderToSurrogate(note.reminder);
-  return out;
-}
-
-/* The Android Reminder is serialized with UTC date strings and recurrence as
-   an RRULE string. encodeDefaults is off in the app's Json config, so a null
-   recurrence is omitted rather than written as null. */
-function reminderToSurrogate(r) {
-  const out = { start: fmtDate(r.start), next: fmtDate(r.next), count: r.count, done: !!r.done };
-  const rrule = formatRRule(r.recurrence);
-  if (rrule) out.recurrence = rrule;
-  return out;
-}
-
-function reminderFromSurrogate(s) {
-  if (!s || typeof s !== "object") return null;
-  const start = parseDate(s.start !== undefined ? s.start : s.next);
-  const next = parseDate(s.next !== undefined ? s.next : s.start);
-  if (Number.isNaN(start) || Number.isNaN(next)) throw new BadData("bad reminder date");
-  let recurrence = null;
-  if (typeof s.recurrence === "string" && s.recurrence.trim()) {
-    recurrence = parseRRule(s.recurrence);
-    if (!recurrence) throw new BadData("unsupported recurrence");
-  }
-  return {
-    start, next, recurrence,
-    count: Math.max(1, parseInt(s.count, 10) || 1),
-    done: s.done === true,
-  };
-}
-function serialize() {
-  const notes = {};
-  for (const n of store.notes.values()) notes[n.id] = toSurrogate(n);
-  const labels = {};
-  for (const l of store.labels.values()) labels[l.id] = { name: l.name, hidden: l.hidden === true };
-  return JSON.stringify({ version: EXPORT_VERSION, notes, labels }, null, 1);
-}
-
 /* --------------------------------------------------------- import hardening
-   An import file is attacker-controlled input. Everything read out of one is
-   length-capped, type-checked, and range-checked before it reaches the store,
-   so a malformed or hostile file cannot crash the app, fill memory, or create
-   records that no screen can show and therefore no screen can delete. */
+   An import file is untrusted input. Everything read out of one is length-,
+   type-, and range-checked before it reaches the store or IndexedDB. */
 const IMPORT_MAX_FILE_BYTES = 32 * 1024 * 1024;
 const IMPORT_MAX_NOTES = 20000;
 const IMPORT_MAX_LABELS = 2000;
-/* Per-field ceiling. The file-size cap bounds the whole import, but a single
-   note could still carry a 30 MB body inside a 32 MB file, and that one note
-   then costs a very long time to render on every list pass. A megabyte of text
-   is far past any real note. Rejected rather than truncated: silently cutting a
-   user's own words off during a restore is worse than refusing the file. */
 const IMPORT_MAX_FIELD_CHARS = 1 * 1000 * 1000;
 const IMPORT_MAX_TITLE = 20000;
-const IMPORT_MAX_CONTENT = 4 * 1024 * 1024;
+const IMPORT_MAX_CONTENT = 4 * 1000 * 1000;
 const IMPORT_MAX_LABEL_NAME = 500;
 const IMPORT_MAX_LABELS_PER_NOTE = 500;
-const IMPORT_MAX_RANK_BYTES = 64;
 const IMPORT_MAX_DRAWING_CHARS = 8 * 1024 * 1024;
 
-/* A drawing is only ever a PNG data URL produced by the canvas. Anything else
-   from an import (other types, odd encodings, or a huge blob) is dropped. */
 function validDrawing(v) {
   if (typeof v !== "string" || v.length > IMPORT_MAX_DRAWING_CHARS) return "";
   return /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(v) ? v : "";
@@ -498,112 +432,190 @@ function validDrawing(v) {
 function clampText(v, max) {
   return typeof v === "string" ? (v.length > max ? v.slice(0, max) : v) : "";
 }
-/* Keeps only values that are actually members of a named enum. Anything else
-   falls back to the default, so no note can end up with a status no tab shows. */
+
 function enumValue(v, table, fallback) {
   return typeof v === "number" && Object.values(table).includes(v) ? v : fallback;
 }
-/* The rank is decoded by atob() on every sort and every drag. A string that is
-   not decodable base64 would throw inside render() and leave the app unusable,
-   so an undecodable rank is dropped and reassigned instead. The size cap and
-   the leading-byte check also reject crafted values that would make insert()
-   synthesize an arbitrarily deep key: every legitimate rank from this scheme
-   (and from the Android app, which shares it) begins with INT_MID. */
-function validRank(v) {
-  if (typeof v !== "string" || !v) return null;
-  try {
-    const bytes = fromB64(v);
-    if (bytes.length === 0 || bytes.length > IMPORT_MAX_RANK_BYTES) return null;
-    if (bytes[0] !== INT_MID) return null;
-    return v;
-  } catch (e) {
-    return null;
-  }
+
+/* ------------------------------------------------------- export / import */
+function exportReminder(r) {
+  const out = {
+    start: fmtDate(r.start),
+    next: fmtDate(r.next),
+    count: r.count,
+    done: !!r.done,
+  };
+  const rec = r.recurrence ? normalizeRecurrence(r.recurrence) : null;
+  if (rec) out.recurrence = rec;
+  return out;
 }
 
-function fromSurrogate(s) {
-  if (typeof s !== "object" || s === null) throw new BadData("note is not an object");
-  const type = s.type === undefined ? TYPE.TEXT : s.type;
-  if (type !== TYPE.TEXT && type !== TYPE.LIST && type !== TYPE.DRAW) throw new BadData("bad note type: " + s.type);
+function importReminder(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const start = parseDate(raw.start !== undefined ? raw.start : raw.next);
+  const next = parseDate(raw.next !== undefined ? raw.next : raw.start);
+  let recurrence = null;
+  if (raw.recurrence !== undefined && raw.recurrence !== null && raw.recurrence !== "") {
+    recurrence = normalizeRecurrence(raw.recurrence);
+    if (!recurrence) throw new BadData("unsupported recurrence");
+  }
+  return {
+    start,
+    next,
+    recurrence,
+    count: Math.max(1, parseInt(raw.count, 10) || 1),
+    done: raw.done === true,
+  };
+}
+
+function exportNote(note) {
+  let metadata;
+  if (note.type === TYPE.LIST) {
+    metadata = { kind: "list", checked: Array.isArray(note.metadata?.checked) ? note.metadata.checked.slice() : [] };
+  } else if (note.type === TYPE.DRAW) {
+    metadata = { kind: "draw", data: typeof note.metadata?.data === "string" ? note.metadata.data : "" };
+  } else {
+    metadata = { kind: "blank" };
+  }
+  const out = {
+    id: note.id,
+    type: note.type,
+    title: note.title,
+    content: note.content,
+    metadata,
+    added: fmtDate(note.added),
+    modified: fmtDate(note.modified),
+    order: orderOf(note),
+    status: note.status,
+    pinned: note.pinned,
+    labels: (Array.isArray(note.labels) ? note.labels : []).slice(),
+  };
+  if (note.reminder) out.reminder = exportReminder(note.reminder);
+  return out;
+}
+
+function parseMetadata(rawMeta) {
+  let parsed = rawMeta;
+  // Older v1 backups stored metadata as a JSON string.
+  if (typeof rawMeta === "string") {
+    try { parsed = JSON.parse(rawMeta); } catch (e) { parsed = null; }
+  }
+  if (parsed && typeof parsed === "object") {
+    if (Array.isArray(parsed.checked)) return listMetadata(parsed.checked.map(Boolean));
+    if (parsed.kind === "draw") return { kind: "draw", data: validDrawing(parsed.data) };
+  }
+  return blankMetadata();
+}
+
+function importNote(raw) {
+  if (!raw || typeof raw !== "object") throw new BadData("note is not an object");
+  const type = raw.type === undefined ? TYPE.TEXT : raw.type;
+  if (type !== TYPE.TEXT && type !== TYPE.LIST && type !== TYPE.DRAW) {
+    throw new BadData("bad note type: " + raw.type);
+  }
+  const suppliedOrder = validOrder(raw.order);
   const note = {
-    id: 0, type,
-    title: clampText(s.title, IMPORT_MAX_TITLE),
-    content: clampText(s.content, IMPORT_MAX_CONTENT),
-    metadata: blankMetadata(),
-    added: parseDate(s.added),
-    modified: parseDate(s.modified !== undefined ? s.modified : s.added),
-    rank: validRank(s.rank),
-    status: enumValue(s.status, STATUS, STATUS.ACTIVE),
-    pinned: enumValue(s.pinned, PINNED, PINNED.UNPINNED),
-    labels: Array.isArray(s.labels)
-      ? s.labels.filter((x) => typeof x === "number" && Number.isFinite(x))
+    id: Number.isSafeInteger(raw.id) && raw.id > 0 ? raw.id : 0,
+    type,
+    title: clampText(raw.title, IMPORT_MAX_TITLE),
+    content: clampText(raw.content, IMPORT_MAX_CONTENT),
+    metadata: parseMetadata(raw.metadata),
+    added: parseDate(raw.added),
+    modified: parseDate(raw.modified !== undefined ? raw.modified : raw.added),
+    order: suppliedOrder === null ? 0 : suppliedOrder,
+    status: enumValue(raw.status, STATUS, STATUS.ACTIVE),
+    pinned: enumValue(raw.pinned, PINNED, PINNED.UNPINNED),
+    labels: Array.isArray(raw.labels)
+      ? raw.labels.filter((x) => typeof x === "number" && Number.isFinite(x))
         .slice(0, IMPORT_MAX_LABELS_PER_NOTE)
       : [],
-    reminder: reminderFromSurrogate(s.reminder),
+    reminder: importReminder(raw.reminder),
   };
-  // metadata arrives as a JSON-encoded string, exactly as kotlinx writes it.
-  if (typeof s.metadata === "string") {
-    let parsed;
-    try { parsed = JSON.parse(s.metadata); } catch (e) { parsed = null; }
-    if (parsed && typeof parsed === "object" && Array.isArray(parsed.checked)) {
-      note.metadata = listMetadata(parsed.checked.map(Boolean));
-    } else if (parsed && parsed.kind === "draw") {
-      note.metadata = { kind: "draw", data: validDrawing(parsed.data) };
-    } else if (parsed === "blank" || parsed === null || parsed === undefined) {
-      note.metadata = blankMetadata();
-    } else {
-      note.metadata = blankMetadata();
-    }
-  }
-  return normalizeNote(note);
+  normalizeNote(note);
+  note.order = suppliedOrder;
+  return note;
 }
 
-/* Merges imported data, resolving id and rank clashes the same way the
-   Android importer does: same id plus same timestamps means the same note. */
+function serialize() {
+  const notes = [];
+  for (const n of store.notes.values()) notes.push(exportNote(n));
+  const labels = [];
+  for (const l of store.labels.values()) {
+    labels.push({ id: l.id, name: l.name, hidden: l.hidden === true });
+  }
+  return JSON.stringify({
+    format: BACKUP_FORMAT,
+    version: BACKUP_VERSION,
+    notes,
+    labels,
+  }, null, 1);
+}
+
+/* Extracts `{ notes, labels, futureVersion }` from either native v2 backups
+   or older v1 backups so existing backup files continue to restore cleanly. */
+function unpackBackup(parsed) {
+  if (!parsed || typeof parsed !== "object") throw new BadData("File is not a notes backup.");
+
+  // Native Seclusa Notes v2: { format: "seclusa-notes", version: 2, notes: [...], labels: [...] }
+  if (Array.isArray(parsed.notes)) {
+    const version = parsed.version;
+    if (typeof version !== "number" || version < 1) {
+      throw new BadData("Unsupported backup version: " + version);
+    }
+    const labels = parsed.labels === undefined ? [] : parsed.labels;
+    if (!Array.isArray(labels)) throw new BadData("File is not a notes backup.");
+    return {
+      noteEntries: parsed.notes.map((n, i) => [Number.isSafeInteger(n?.id) && n.id > 0 ? n.id : i + 1, n]),
+      labelEntries: labels.map((l, i) => [Number.isSafeInteger(l?.id) && l.id > 0 ? l.id : i + 1, l]),
+      futureVersion: version > BACKUP_VERSION,
+    };
+  }
+
+  // Older v1 wrapped backup: { format: "seclusa-notes" | "seclusa-nocal", notes: { version, notes: {}, labels: {} } }
+  const doc = (parsed.format === BACKUP_FORMAT || parsed.format === "seclusa-nocal")
+    && parsed.notes && typeof parsed.notes === "object" && parsed.notes.notes !== undefined
+    ? parsed.notes
+    : parsed;
+
+  if (!doc || typeof doc !== "object" || !doc.notes || typeof doc.notes !== "object" || Array.isArray(doc.notes)) {
+    throw new BadData("File is not a notes backup.");
+  }
+  if (typeof doc.version !== "number" || doc.version < 1) {
+    throw new BadData("Unsupported backup version: " + doc.version);
+  }
+  if (doc.labels !== undefined && (typeof doc.labels !== "object" || doc.labels === null || Array.isArray(doc.labels))) {
+    throw new BadData("File is not a notes backup.");
+  }
+  return {
+    noteEntries: Object.entries(doc.notes).map(([k, v]) => [Number(k), v]),
+    labelEntries: Object.entries(doc.labels || {}).map(([k, v]) => [Number(k), v]),
+    futureVersion: doc.version > 5,
+  };
+}
+
 async function importData(text) {
   let parsed;
   try { parsed = JSON.parse(text); }
   catch (e) { throw new BadData("File is not valid JSON."); }
-  if (!parsed || typeof parsed !== "object" || parsed.notes === undefined) {
-    throw new BadData("File is not a notes export.");
-  }
-  const version = parsed.version;
-  if (typeof version !== "number" || version < FIRST_VERSION) {
-    throw new BadData("Unsupported export version: " + version);
-  }
 
-  const rawLabels = parsed.labels;
-  if (rawLabels !== undefined && (typeof rawLabels !== "object" || rawLabels === null)) {
-    throw new BadData("File is not a notes export.");
-  }
-  const rawNotes = parsed.notes;
-  if (!rawNotes || typeof rawNotes !== "object" || Array.isArray(rawNotes)) {
-    throw new BadData("File is not a notes export.");
-  }
-  const noteEntries = Object.entries(rawNotes);
+  const { noteEntries, labelEntries, futureVersion } = unpackBackup(parsed);
   if (noteEntries.length > IMPORT_MAX_NOTES) {
     throw new BadData("File holds too many notes (max " + IMPORT_MAX_NOTES + ").");
   }
-  const labelEntries = Object.entries(rawLabels || {});
   if (labelEntries.length > IMPORT_MAX_LABELS) {
     throw new BadData("File holds too many labels (max " + IMPORT_MAX_LABELS + ").");
   }
-  // Checked before anything is written, so a refused import leaves the store
-  // exactly as it was rather than half-applied.
-  for (const [, s] of noteEntries) {
-    const note = typeof s === "object" && s !== null ? s : {};
+  for (const [, raw] of noteEntries) {
+    const note = raw && typeof raw === "object" ? raw : {};
     if (typeof note.title === "string" && note.title.length > IMPORT_MAX_FIELD_CHARS) {
       throw new BadData("A note title is too long to import.");
     }
     if (typeof note.content === "string" && note.content.length > IMPORT_MAX_FIELD_CHARS) {
-      throw new BadData("A note is too long to import (max " +
-        IMPORT_MAX_FIELD_CHARS + " characters).");
+      throw new BadData("A note is too long to import (max " + IMPORT_MAX_FIELD_CHARS + " characters).");
     }
   }
 
-  // Build the whole merge in memory, then write once. A mid-import db failure
-  // used to leave labels committed and notes half-applied; the snapshot below
-  // rolls the in-memory store back if the transaction aborts.
+  // Build the merge in memory and commit in one transaction; roll back on abort.
   const snapNotes = new Map(store.notes);
   const snapLabels = new Map(store.labels);
   const snapNextId = store.nextId;
@@ -611,100 +623,78 @@ async function importData(text) {
   const notePuts = [];
 
   try {
-    // Labels: match by id, then by name, renaming on collision.
-    const nameMap = new Map();
-    for (const l of store.labels.values()) nameMap.set(l.name, l);
-    const idMap = new Map();
-    const newLabels = [];
-    for (const [rawId, l] of labelEntries) {
-      if (!l || typeof l !== "object") continue;
-      const id = Number(rawId);
-      if (!Number.isSafeInteger(id) || id < 0) continue;
-      const name = clampText(l.name, IMPORT_MAX_LABEL_NAME).trim().replace(/\s+/g, " ");
+    const byName = new Map();
+    for (const l of store.labels.values()) byName.set(l.name, l);
+    const labelMap = new Map();
+    const addedLabels = [];
+
+    for (const [srcId, raw] of labelEntries) {
+      if (!raw || typeof raw !== "object") continue;
+      if (!Number.isSafeInteger(srcId) || srcId < 0) continue;
+      const name = clampText(raw.name, IMPORT_MAX_LABEL_NAME).trim().replace(/\s+/g, " ");
       if (!name) continue;
-      const existingById = store.labels.get(id);
-      if (existingById) {
-        if (name === existingById.name) { idMap.set(id, existingById.id); continue; }
-        // Same id, different name: keep the existing label and add the imported
-        // name under a fresh id (renamed if that name is already taken).
-        let candidate = name, n = 2;
-        while (nameMap.has(candidate)) candidate = name + " (" + n++ + ")";
-        const created = { id: 0, name: candidate, hidden: false };
-        newLabels.push(created);
-        idMap.set(id, "@new:" + (newLabels.length - 1));
+      const matchByName = byName.get(name);
+      if (matchByName) {
+        labelMap.set(srcId, matchByName.id);
         continue;
       }
-      const existingByName = nameMap.get(name);
-      if (existingByName) {
-        // Same name already here: point imported notes at the existing label.
-        idMap.set(id, existingByName.id);
-        continue;
-      }
-      const created = { id, name, hidden: l.hidden === true };
-      newLabels.push(created);
-      idMap.set(id, id);
-    }
-    for (const l of newLabels) {
-      if (l.id === 0) { l.id = store.nextId++; }
-      store.labels.set(l.id, l);
-      nameMap.set(l.name, l);
-      labelPuts.push(l);
-    }
-    // Resolve the "@new:index" indirections now that the new labels have their
-    // real ids, so imported notes keep the labels that had to be renamed.
-    for (const [oldId, val] of idMap) {
-      if (typeof val === "string" && val.startsWith("@new:")) {
-        const idx = Number(val.slice(5)); // "@new:" is 5 chars
-        if (Number.isInteger(idx) && idx >= 0 && idx < newLabels.length) {
-          idMap.set(oldId, newLabels[idx].id);
-        } else {
-          idMap.delete(oldId);
-        }
-      }
+      const chosenId = srcId > 0 && !store.labels.has(srcId) && !addedLabels.some((l) => l.id === srcId)
+        ? srcId
+        : store.nextId++;
+      if (chosenId >= store.nextId) store.nextId = chosenId + 1;
+      const created = { id: chosenId, name, hidden: raw.hidden === true };
+      addedLabels.push(created);
+      store.labels.set(created.id, created);
+      byName.set(created.name, created);
+      labelMap.set(srcId, created.id);
+      labelPuts.push(created);
     }
 
-    // Notes: skip or merge by id, reassign ranks that are missing or taken.
-    const usedRanks = new Set();
-    for (const n of store.notes.values()) usedRanks.add(n.rank);
-    let inserted = 0, merged = 0, renamed = 0, skipped = 0;
+    const usedOrders = new Set();
     let lowest = null;
     for (const n of store.notes.values()) {
-      const r = rankOf(n);
-      if (lowest === null || r.compareTo(lowest) < 0) lowest = r;
+      const o = orderOf(n);
+      usedOrders.add(o);
+      if (lowest === null || o < lowest) lowest = o;
     }
-    for (const [rawId, s] of noteEntries) {
-      const id = Number(rawId);
-      if (!Number.isSafeInteger(id) || id < 0) continue;
-      let note;
-      try { note = fromSurrogate(s); }
-      catch (e) { skipped++; continue; }
-      note.labels = note.labels.map((l) => idMap.get(l))
-        .filter((l) => typeof l === "number");
-      if (!note.rank || usedRanks.has(note.rank)) {
-        note.rank = FractionalIndex.insert(null, lowest).toB64();
-        lowest = rankOf(note);
-      }
-      usedRanks.add(note.rank);
 
-      const existing = store.notes.get(id);
+    let inserted = 0, merged = 0, renamed = 0, skipped = 0;
+    for (const [srcId, raw] of noteEntries) {
+      if (!Number.isSafeInteger(srcId) || srcId < 0) continue;
+      let note;
+      try { note = importNote(raw); }
+      catch (e) { skipped++; continue; }
+
+      note.labels = [...new Set(
+        note.labels.map((id) => labelMap.get(id)).filter((id) => typeof id === "number")
+      )];
+      if (note.order === null || usedOrders.has(note.order)) {
+        note.order = orderBetween(null, lowest);
+        lowest = note.order;
+      } else if (lowest === null || note.order < lowest) {
+        lowest = note.order;
+      }
+      usedOrders.add(note.order);
+
+      const id = srcId > 0 ? srcId : note.id;
+      const existing = id > 0 ? store.notes.get(id) : null;
       if (!existing) {
-        note.id = id === 0 ? store.nextId++ : id;
+        note.id = id > 0 ? id : store.nextId++;
         if (note.id >= store.nextId) store.nextId = note.id + 1;
         store.notes.set(note.id, note);
         notePuts.push(note);
         inserted++;
       } else if (existing.added === note.added && existing.modified === note.modified) {
-        const mergedNote = {
+        const combined = {
           ...note,
           id: existing.id,
-          // A reminder on either side wins; disagreeing reminders do not merge.
-          reminder: existing.reminder && note.reminder &&
-            existing.reminder.start !== note.reminder.start ? existing.reminder
+          reminder: existing.reminder && note.reminder && existing.reminder.start !== note.reminder.start
+            ? existing.reminder
             : note.reminder || existing.reminder,
-          labels: [...new Set([...note.labels, ...existing.labels])],
+          labels: [...new Set([...existing.labels, ...note.labels])],
         };
-        store.notes.set(mergedNote.id, mergedNote);
-        notePuts.push(mergedNote);
+        store.notes.set(combined.id, combined);
+        notePuts.push(combined);
         merged++;
       } else {
         note.id = store.nextId++;
@@ -721,7 +711,7 @@ async function importData(text) {
     });
 
     store.emit();
-    return { inserted, merged, renamed, skipped, labels: newLabels.length, futureVersion: version > EXPORT_VERSION };
+    return { inserted, merged, renamed, skipped, labels: addedLabels.length, futureVersion };
   } catch (e) {
     store.notes = snapNotes;
     store.labels = snapLabels;
@@ -752,8 +742,6 @@ function confirmDialog(title, text, okLabel) {
       $("cf-cancel").onclick = null;
       resolve(v);
     };
-    // Escape closes a modal <dialog> natively and fires no click, which would
-    // leave this promise pending forever and strand the awaiting caller.
     const onClose = () => done(false);
     dlg.addEventListener("close", onClose, { once: true });
     $("cf-ok").onclick = () => done(true);
@@ -775,8 +763,14 @@ function showSheet(id) {
 }
 function closeSheet() {
   if (openSheet) {
-    $(openSheet).classList.remove("open");
-    $(openSheet).setAttribute("aria-hidden", "true");
+    const el = $(openSheet);
+    if (el) {
+      if (document.activeElement && el.contains(document.activeElement)) {
+        document.activeElement.blur();
+      }
+      el.classList.remove("open");
+      el.setAttribute("aria-hidden", "true");
+    }
   }
   openSheet = null;
   $("scrim").classList.remove("open");

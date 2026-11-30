@@ -72,13 +72,13 @@ function render() {
   // Sort sheet checkmarks
   document.querySelectorAll("[data-sortfield]").forEach((b) => {
     const on = Number(b.dataset.sortfield) === v.field;
-    b.style.background = on ? "var(--surface-2)" : "";
-    b.style.color = on ? "var(--accent)" : "";
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-pressed", String(on));
   });
   document.querySelectorAll("[data-sortdir]").forEach((b) => {
     const on = Number(b.dataset.sortdir) === v.dir;
-    b.style.background = on ? "var(--surface-2)" : "";
-    b.style.color = on ? "var(--accent)" : "";
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-pressed", String(on));
   });
 
   // Surface that a filter is narrowing the list, and offer a way out.
@@ -285,11 +285,10 @@ function noteStatusWord(note) {
   }
 }
 
-/* Manual reordering. Ranks come from FractionalIndex so a move only rewrites
-   the note being dragged, never its neighbours.
+/* Manual reordering using numeric order keys so a drag usually updates only
+   the moved note (and renumbers cleanly if two neighbours get too close).
 
-   Uses pointer events rather than HTML5 drag and drop, because the native
-   drag API does not fire under touch. Android is the primary target. */
+   Uses pointer events rather than HTML5 drag and drop so touch works smoothly. */
 let currentDropTarget = null;
 let currentDropAfter = false;
 let dragGhost = null;
@@ -385,23 +384,25 @@ function cleanupDrag() {
 async function reorder(dragId, targetId, after) {
   const dragged = store.notes.get(dragId);
   if (!dragged) return;
-  // Neighbours are found by rank, not by screen position: the list runs in
-  // descending order by default, so "after" on screen can mean a lower rank.
-  const ranked = store.visible().filter((n) => n.id !== dragged.id)
-    .sort((a, b) => rankOf(a).compareTo(rankOf(b)));
-  const idx = ranked.findIndex((n) => n.id === targetId);
+  const ordered = store.visible().filter((n) => n.id !== dragged.id)
+    .sort((a, b) => orderOf(a) - orderOf(b));
+  const idx = ordered.findIndex((n) => n.id === targetId);
   if (idx === -1) return;
   const descending = store.view.dir !== SORT_DIR.ASC;
   const above = after !== descending;
-  // The dragged note must land strictly between two existing ranks. The
-  // bounds are the target's own rank and its neighbour on the far side;
-  // passing null for both would collapse to the fixed INITIAL value.
-  const low = above ? rankOf(ranked[idx]) : (idx > 0 ? rankOf(ranked[idx - 1]) : null);
-  const high = above ? (idx + 1 < ranked.length ? rankOf(ranked[idx + 1]) : null)
-                     : rankOf(ranked[idx]);
-  const rank = FractionalIndex.insert(low, high).toB64();
+  const low = above ? orderOf(ordered[idx]) : (idx > 0 ? orderOf(ordered[idx - 1]) : null);
+  const high = above ? (idx + 1 < ordered.length ? orderOf(ordered[idx + 1]) : null)
+                     : orderOf(ordered[idx]);
+  const nextOrder = orderBetween(low, high);
   try {
-    await act(tr("action_reorder"), () => store.put({ ...dragged, rank }));
+    if (nextOrder === null) {
+      const insertAt = above ? idx + 1 : idx;
+      const sequence = ordered.slice();
+      sequence.splice(insertAt, 0, dragged);
+      await act(tr("action_reorder"), () => store.renumberOrder(sequence));
+    } else {
+      await act(tr("action_reorder"), () => store.put({ ...dragged, order: nextOrder }));
+    }
   } catch (e) {
     saveFailed();
   }
@@ -464,7 +465,7 @@ function openEditorDraft() {
   const now = Date.now();
   editing = {
     type: TYPE.TEXT, title: "", content: "", metadata: blankMetadata(),
-    added: now, modified: now, rank: null, status: STATUS.ACTIVE,
+    added: now, modified: now, order: null, status: STATUS.ACTIVE,
     pinned: PINNED.UNPINNED, labels: [], reminder: null,
   };
   editingId = null;
@@ -667,18 +668,6 @@ function renderDrawEditor() {
   ctx.lineJoin = "round";
   drawCtx = ctx;
 
-  const existing = editing.metadata && typeof editing.metadata.data === "string"
-    ? editing.metadata.data : "";
-  if (existing.startsWith("data:")) {
-    const img = new Image();
-    img.onload = () => {
-      if (drawCtx !== ctx) return;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    };
-    img.src = existing;
-  }
-
   const toolbar = document.createElement("div");
   toolbar.className = "draw-toolbar";
   const swatches = [];
@@ -820,8 +809,20 @@ function renderDrawEditor() {
   canvas.addEventListener("pointercancel", finish);
 
   wrap.append(toolbar, canvas);
-  // Size after the pad is in the document: before that it has no box to fill.
+  // Size after the pad is in the document, then paint any saved PNG onto the
+  // sized bitmap so a cached data URL never races ahead of fitDrawCanvas().
   fitDrawCanvas(canvas);
+  const existing = editing.metadata && typeof editing.metadata.data === "string"
+    ? validDrawing(editing.metadata.data) : "";
+  if (existing) {
+    const img = new Image();
+    img.onload = () => {
+      if (drawCtx !== ctx) return;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    };
+    img.src = existing;
+  }
 }
 
 /* Rotation, a window resize, or a title that grew to another line all change
@@ -974,12 +975,12 @@ async function doFlush(label) {
       return;
     }
     const existing = store.notes.get(editingId);
-    if (!existing) return;
+    if (!existing) throw new Error("Note no longer exists.");
     // The editor's own reminder is authoritative here. syncEditorReminder keeps
     // it current when the scheduler advances a series in the background, so
     // reading the stored copy instead would discard whatever the user just set.
     await act(label || tr("action_edit_note"), () =>
-      store.put({ ...editing, id: editingId, added: existing.added, rank: existing.rank,
+      store.put({ ...editing, id: editingId, added: existing.added, order: existing.order,
         status: editing.status, pinned: editing.pinned, reminder: editing.reminder }),
       "note:" + editingId);
   } catch (e) {
@@ -988,6 +989,25 @@ async function doFlush(label) {
     showMetaSummary();
     editorDirty = true;
     throw e;
+  }
+}
+
+function dismissEditor() {
+  clearTimeout(flushTimer);
+  flushTimer = null;
+  editorDirty = false;
+  editing = null;
+  editingId = null;
+  drawCtx = null;
+  drawActive = false;
+  drawLast = null;
+  const ed = $("editor");
+  if (ed) {
+    if (document.activeElement && ed.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
+    ed.classList.remove("open");
+    ed.setAttribute("aria-hidden", "true");
   }
 }
 
@@ -1000,11 +1020,7 @@ async function closeEditor() {
       try { await store.remove(editingId); } catch (e) { /* leave it rather than trap the user */ }
     }
   }
-  const ed = $("editor");
-  ed.classList.remove("open");
-  ed.setAttribute("aria-hidden", "true");
-  editing = null;
-  editingId = null;
+  dismissEditor();
   render();
 }
 
@@ -1070,7 +1086,7 @@ async function changeStatus(status) {
   editing.status = status;
   if (status !== STATUS.ACTIVE) editing.pinned = PINNED.CANT_PIN;
   else if (editing.pinned === PINNED.CANT_PIN) editing.pinned = PINNED.UNPINNED;
-  // Archiving keeps the reminder; trashing drops it, as on Android.
+  // Archiving keeps the reminder; moving to trash clears it.
   if (status === STATUS.DELETED) editing.reminder = null;
   $("btn-pin").disabled = status !== STATUS.ACTIVE;
   $("row-reminder").hidden = status === STATUS.DELETED;
@@ -1090,10 +1106,7 @@ async function changeStatus(status) {
 async function deleteCurrent() {
   if (!editing) return;
   if (editingId === null && isNoteBlank(editing)) {
-    editing = null; editingId = null;
-    const ed = $("editor");
-    ed.classList.remove("open");
-    ed.setAttribute("aria-hidden", "true");
+    dismissEditor();
     render();
     return;
   }
@@ -1106,10 +1119,7 @@ async function deleteCurrent() {
     await changeStatus(STATUS.DELETED);
     toast(tr("toast_moved_to_trash"));
   }
-  editing = null; editingId = null;
-  const ed = $("editor");
-  ed.classList.remove("open");
-  ed.setAttribute("aria-hidden", "true");
+  dismissEditor();
   render();
 }
 
@@ -1239,13 +1249,7 @@ const history = {
         // Keep the open editor consistent with the restored note.
         const restored = editingId === null ? null : store.notes.get(editingId);
         if (restored) await openEditor(restored.id);
-        else {
-          const ed = $("editor");
-          ed.classList.remove("open");
-          ed.setAttribute("aria-hidden", "true");
-          editing = null;
-          editingId = null;
-        }
+        else dismissEditor();
       }
     } finally {
       this._suppress = false;
@@ -1363,18 +1367,18 @@ function renderReminderSheet() {
   $("rem-date").value = localDateInput(r.next);
   $("rem-time").value = localTimeInput(r.next);
 
-  const rec = r.recurrence;
+  const rec = r.recurrence ? normalizeRecurrence(r.recurrence) : null;
   let mode = "";
   if (rec) {
     if (rec.freq === "DAILY") mode = "DAILY";
     else if (rec.freq === "WEEKLY") mode = "WEEKLY";
-    else if (rec.freq === "MONTHLY" && rec.byday !== undefined && rec.byday !== null) mode = "MONTHLY_WEEKDAY";
+    else if (rec.freq === "MONTHLY" && rec.weekday !== undefined && rec.weekday !== null) mode = "MONTHLY_WEEKDAY";
     else if (rec.freq === "MONTHLY") mode = "MONTHLY_DATE";
     else if (rec.freq === "YEARLY") mode = "YEARLY";
   }
   $("rem-repeat").value = mode;
 
-  remWeekdays = (rec && rec.freq === "WEEKLY" && rec.byday) ? rec.byday.slice() : [];
+  remWeekdays = (rec && rec.freq === "WEEKLY" && rec.weekdays) ? rec.weekdays.slice() : [];
   renderWeekdayChips();
   syncWeekdayVisibility();
 
@@ -1598,6 +1602,7 @@ function renderLabelPicker() {
     dot.style.background = store.labelColor(l.id);
     row.append(dot, document.createTextNode(l.name));
     const on = editing.labels.includes(l.id);
+    row.classList.toggle("active", on);
     const mark = document.createElement("span");
     mark.style.marginLeft = "auto";
     mark.style.fontWeight = "600";
@@ -1671,12 +1676,15 @@ async function eraseAll() {
     " labels will be deleted from this browser and cannot be recovered.",
     tr("dialog_erase_ok"));
   if (!ok) return;
+  clearTimeout(flushTimer);
+  flushTimer = null;
+  if (flushInFlight) await flushInFlight.catch(() => {});
+  dismissEditor();
   await db.clearAll();
   store.notes.clear();
   store.labels.clear();
   store.nextId = 1;
-  // The undo stack is a full copy of every note. Leaving it behind would let
-  // "Erase all notes" be undone straight after the fact.
+  // Clear undo history so "Erase all notes" cannot be undone afterwards.
   history.clear();
   reminders.reschedule();
   store.view.status = STATUS.ACTIVE;
@@ -1751,43 +1759,6 @@ async function promptNewPassword() {
   // so it is refused here rather than producing a file that looks protected.
   if (first.length < MIN_PASSWORD_LENGTH) { toast(tr("dialog_password_too_short")); return null; }
   return first;
-}
-
-/* Import accepts a plain notes export or an encrypted container. */
-async function importText(text) {
-  let parsed = null;
-  try { parsed = JSON.parse(text); } catch (e) { parsed = null; }
-  if (isEncryptedContainer(parsed)) {
-    const password = await promptPassword("dialog_decrypt_title", "dialog_decrypt_body", "dialog_decrypt_ok");
-    if (password === null) return;
-    let plain;
-    try {
-      plain = await cryptoBox.decrypt(parsed, password);
-    } catch (err) {
-      toast(err instanceof BadData ? err.message : tr("dialog_wrong_password"));
-      return;
-    }
-    text = plain;
-  }
-  let result;
-  try {
-    result = await act(tr("action_import"), () => importData(text));
-  } catch (err) {
-    toast(err instanceof BadData ? err.message : tr("toast_export_failed"));
-    return;
-  }
-  render();
-  const bits = [];
-  if (result.inserted) bits.push(result.inserted + " added");
-  if (result.merged) bits.push(result.merged + " updated");
-  if (result.renamed) bits.push(result.renamed + " duplicated");
-  if (result.labels) bits.push(result.labels + " labels");
-  if (result.skipped) bits.push(result.skipped + " skipped as invalid");
-  let msg = tr("toast_imported") + ": " + (bits.join(", ") || "nothing new");
-  // The file came from a newer exporter, so fields this version does not know
-  // about may have been dropped. Say so rather than implying a clean import.
-  if (result.futureVersion) msg += " · " + tr("toast_imported_newer");
-  toast(msg);
 }
 
 /* --------------------------------------------------------------- undo / redo */

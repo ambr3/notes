@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <meta
   http-equiv="Content-Security-Policy"
-  content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-src 'none'; worker-src 'self'; frame-ancestors 'none'; upgrade-insecure-requests; require-trusted-types-for 'script'">
+  content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-src 'none'; worker-src 'self'; frame-ancestors 'none'; upgrade-insecure-requests; require-trusted-types-for 'script'; trusted-types seclusa-sw">
 <meta
   http-equiv="Permissions-Policy"
   content="camera=(), microphone=(), geolocation=(), payment=(), usb=(), midi=(), serial=(), display-capture=(), accelerometer=(), gyroscope=(), magnetometer=(), idle-detection=(), screen-wake-lock=(), interest-cohort=(), browsing-topics=(), attribution-reporting=()">
@@ -23,8 +23,8 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
 <script src="src/theme-boot.js"></script>
-<link rel="stylesheet" href="seclusa-base.css?v=0.2.16">
-<link rel="stylesheet" href="app.css?v=0.2.16">
+<link rel="stylesheet" href="seclusa-base.css?v=0.2.17">
+<link rel="stylesheet" href="app.css?v=0.2.17">
 </head>
 <body class="pane-notes">
 
@@ -76,6 +76,15 @@
     <div id="empty-text">No notes yet</div>
   </div>
 </main>
+
+<footer class="site-foot">
+  <p class="made-with">
+    <a href="https://github.com/ambr3/notes" target="_blank" rel="noopener noreferrer">GPL-3.0</a>
+    · Made with <span class="heart" role="img" aria-label="love">❤️</span>
+    <span class="flag" role="img" aria-label="United Kingdom">🇬🇧</span>
+    · v0.2.17
+  </p>
+</footer>
 
 <section class="editor" id="editor" aria-hidden="true">
   <div class="editor-bar">
@@ -135,86 +144,168 @@
   </div>
 </section>
 
-<div class="sheet" id="sheet-main" role="dialog" aria-modal="false" aria-label="Menu" aria-hidden="true">
-  <div class="sheet-handle" aria-hidden="true"></div>
-  <h3>Notes</h3>
+<div class="sheet" id="sheet-main" role="dialog" aria-modal="true" aria-label="Menu" aria-hidden="true">
+  <div class="sheet-head">
+    <h3 data-i18n="action_menu">Menu</h3>
+    <button type="button" class="sheet-iconbtn" data-close-sheet aria-label="Close">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+    </button>
+  </div>
 
-  <button class="row" id="mi-reminders"><svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M10.3 20a2 2 0 0 0 3.4 0"/></svg><span id="mi-reminders-text">Enable reminders</span></button>
-  <p class="note" data-i18n="note_reminders_limit">Reminders can only fire while this app is open. Anything due while it was closed is shown the next time you open it.</p>
-  <button class="row" id="mi-clear-filter" hidden><svg viewBox="0 0 24 24"><path d="M4 5h16l-6 7v6l-4 2v-8z"/></svg><span data-i18n="action_clear_filters">Clear search and label filter</span></button>
-  <button class="row" id="mi-sort"><svg viewBox="0 0 24 24"><path d="M4 6h10M4 12h7M4 18h4"/><path d="M17 8v10M17 18l-3-3M17 18l3-3"/></svg><span data-i18n="action_sort_order">Sort order</span></button>
-  <div class="sep"></div>
-  <button class="row" id="mi-undo"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10H9"/></svg><span data-i18n="action_undo">Undo</span></button>
-  <button class="row" id="mi-redo"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h6"/></svg><span data-i18n="action_redo">Redo</span></button>
-  <div class="sep"></div>
-  <button class="row danger" id="mi-erase"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/><path d="M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13"/></svg><span data-i18n="action_erase_all">Erase all notes</span></button>
-  <p class="note">Export or restore a backup from the <strong>Backup</strong> tab.</p>
-</div>
+  <p class="menu-label" data-i18n="tab_notes">Notes</p>
+  <div class="menu-stack">
+    <button type="button" class="row" id="mi-clear-filter" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 7v6l-4 2v-8z"/></svg>
+      <span data-i18n="action_clear_filters">Clear search and label filter</span>
+    </button>
+    <button type="button" class="row" id="mi-sort" aria-haspopup="dialog" aria-controls="sheet-sort">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M4 12h7M4 18h4"/><path d="M17 8v10M17 18l-3-3M17 18l3-3"/></svg>
+      <span data-i18n="action_sort_order">Sort order</span>
+      <svg class="row-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+    </button>
+    <div class="menu-pair">
+      <button type="button" class="row row-center" id="mi-undo">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10H9"/></svg>
+        <span data-i18n="action_undo">Undo</span>
+      </button>
+      <button type="button" class="row row-center" id="mi-redo">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h6"/></svg>
+        <span data-i18n="action_redo">Redo</span>
+      </button>
+    </div>
+    <button type="button" class="row" id="mi-reminders">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M10.3 20a2 2 0 0 0 3.4 0"/></svg>
+      <span id="mi-reminders-text">Enable reminders</span>
+    </button>
+  </div>
+  <p class="note menu-hint" data-i18n="note_reminders_limit">Reminders can only fire while this app is open. Anything due while it was closed is shown the next time you open it.</p>
 
-<div class="sheet" id="sheet-sort" role="dialog" aria-modal="false" aria-label="Sort" aria-hidden="true">
-  <h3 data-i18n="sort_by">Sort by</h3>
-  <button class="row" data-sortfield="2"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h4"/></svg><span data-i18n="sort_title">Title</span></button>
-  <button class="row" data-sortfield="1"><svg viewBox="0 0 24 24"><path d="M12 7v10l3-3M12 17l-3-3"/><path d="M4 4v16"/></svg><span data-i18n="sort_modified">Last modified</span></button>
-  <button class="row" data-sortfield="0"><svg viewBox="0 0 24 24"><path d="M12 17V7l-3 3M12 7l3 3"/><path d="M4 20V4"/></svg><span data-i18n="sort_created">Date created</span></button>
-  <button class="row" data-sortfield="3"><svg viewBox="0 0 24 24"><path d="M8 8h13M8 8L5 5M8 8L5 11"/><path d="M5 16h13M18 16l3-3M18 16l3 3"/></svg><span data-i18n="sort_manual">Manual</span></button>
-  <div class="sep"></div>
-  <h3 data-i18n="direction">Direction</h3>
-  <button class="row" data-sortdir="0"><svg viewBox="0 0 24 24"><path d="M12 19V5M12 5L6 11M12 5l6 6"/></svg><span data-i18n="direction_ascending">Ascending</span></button>
-  <button class="row" data-sortdir="1"><svg viewBox="0 0 24 24"><path d="M12 5v14M12 19l-6-6M12 19l6-6"/></svg><span data-i18n="direction_descending">Descending</span></button>
-</div>
+  <p class="menu-label">App</p>
+  <div class="menu-tiles">
+    <button type="button" class="tile" id="theme-toggle" aria-pressed="false" title="Theme settings" aria-haspopup="dialog" aria-controls="sheet-theme">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 14.5A8.5 8.5 0 0 1 9.5 3 7 7 0 1 0 21 14.5z"/></svg>
+      <span id="theme-toggle-label">Theme</span>
+    </button>
+    <button type="button" class="tile" data-action="backup" id="nav-backup" aria-haspopup="dialog" aria-controls="sheet-backup">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="M8 11l4 4 4-4"/><path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg>
+      <span>Backup</span>
+    </button>
+    <button type="button" class="tile" data-action="about" id="nav-about" aria-haspopup="dialog" aria-controls="sheet-about">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 10v6M12 7h.01"/></svg>
+      <span>About</span>
+    </button>
+  </div>
 
-<div class="sheet" id="sheet-labels" role="dialog" aria-modal="false" aria-label="Labels" aria-hidden="true">
-  <h3 data-i18n="action_labels">Labels</h3>
-  <div id="label-list"></div>
   <div class="sep"></div>
-  <div class="field">
-    <input type="text" id="new-label" class="text-field" placeholder="New label" data-i18n-placeholder="action_new_label" autocomplete="off">
-    <button class="iconbtn" id="btn-add-label" aria-label="Add label">
-      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+  <div class="menu-stack">
+    <button type="button" class="row danger" id="mi-erase">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/><path d="M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13"/></svg>
+      <span data-i18n="action_erase_all">Erase all notes</span>
     </button>
   </div>
 </div>
 
-<div class="sheet" id="sheet-reminder" role="dialog" aria-modal="false" aria-label="Reminder" aria-hidden="true">
-  <h3 data-i18n="action_reminder">Reminder</h3>
-  <div class="field">
-    <label for="rem-date" data-i18n="reminder_date">Date</label>
-    <input type="date" id="rem-date" class="dt-field">
+<div class="sheet" id="sheet-sort" role="dialog" aria-modal="true" aria-label="Sort" aria-hidden="true">
+  <div class="sheet-head">
+    <button type="button" class="sheet-iconbtn" data-back-sheet="sheet-main" aria-label="Back to menu">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+    </button>
+    <h3 data-i18n="action_sort_order">Sort order</h3>
+    <button type="button" class="sheet-iconbtn" data-close-sheet aria-label="Close">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+    </button>
   </div>
-  <div class="field">
-    <label for="rem-time" data-i18n="reminder_time">Time</label>
-    <input type="time" id="rem-time" class="dt-field">
+  <p class="menu-label" data-i18n="sort_by">Sort by</p>
+  <div class="menu-stack">
+    <button type="button" class="row" data-sortfield="2"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h4"/></svg><span data-i18n="sort_title">Title</span></button>
+    <button type="button" class="row" data-sortfield="1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v10l3-3M12 17l-3-3"/><path d="M4 4v16"/></svg><span data-i18n="sort_modified">Last modified</span></button>
+    <button type="button" class="row" data-sortfield="0"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17V7l-3 3M12 7l3 3"/><path d="M4 20V4"/></svg><span data-i18n="sort_created">Date created</span></button>
+    <button type="button" class="row" data-sortfield="3"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8h13M8 8L5 5M8 8L5 11"/><path d="M5 16h13M18 16l3-3M18 16l3 3"/></svg><span data-i18n="sort_manual">Manual</span></button>
   </div>
-  <div class="field">
-    <label for="rem-repeat" data-i18n="reminder_repeat">Repeat</label>
-    <select id="rem-repeat">
-      <option value="" data-i18n="reminder_no_repeat">Does not repeat</option>
-      <option value="DAILY" data-i18n="reminder_daily">Daily</option>
-      <option value="WEEKLY" data-i18n="reminder_weekly">Weekly</option>
-      <option value="MONTHLY_DATE" data-i18n="reminder_monthly_date">Monthly on this date</option>
-      <option value="MONTHLY_WEEKDAY" data-i18n="reminder_monthly_weekday">Monthly on this weekday</option>
-      <option value="YEARLY" data-i18n="reminder_yearly">Yearly</option>
-    </select>
+  <p class="menu-label" data-i18n="direction">Direction</p>
+  <div class="menu-pair">
+    <button type="button" class="row row-center" data-sortdir="0"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M12 5L6 11M12 5l6 6"/></svg><span data-i18n="direction_ascending">Ascending</span></button>
+    <button type="button" class="row row-center" data-sortdir="1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M12 19l-6-6M12 19l6-6"/></svg><span data-i18n="direction_descending">Descending</span></button>
   </div>
-  <div class="field" id="rem-weekdays-wrap" hidden>
-    <label data-i18n="reminder_repeat_on">Repeat on</label>
-    <div class="chip-row" id="rem-weekdays"></div>
+</div>
+
+<div class="sheet" id="sheet-labels" role="dialog" aria-modal="true" aria-label="Labels" aria-hidden="true">
+  <div class="sheet-head">
+    <h3 data-i18n="action_labels">Labels</h3>
+    <button type="button" class="sheet-iconbtn" data-close-sheet aria-label="Close">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+    </button>
+  </div>
+  <div id="label-list" class="menu-stack"></div>
+  <div class="sep"></div>
+  <div class="field">
+    <input type="text" id="new-label" class="text-field" placeholder="New label" data-i18n-placeholder="action_new_label" autocomplete="off">
+    <button type="button" class="sheet-iconbtn" id="btn-add-label" aria-label="Add label">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+  </div>
+</div>
+
+<div class="sheet" id="sheet-reminder" role="dialog" aria-modal="true" aria-label="Reminder" aria-hidden="true">
+  <div class="sheet-head">
+    <h3 data-i18n="action_reminder">Reminder</h3>
+    <button type="button" class="sheet-iconbtn" data-close-sheet aria-label="Close">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+    </button>
+  </div>
+  <div class="menu-stack">
+    <div class="field">
+      <label for="rem-date" data-i18n="reminder_date">Date</label>
+      <input type="date" id="rem-date" class="dt-field">
+    </div>
+    <div class="field">
+      <label for="rem-time" data-i18n="reminder_time">Time</label>
+      <input type="time" id="rem-time" class="dt-field">
+    </div>
+    <div class="field">
+      <label for="rem-repeat" data-i18n="reminder_repeat">Repeat</label>
+      <select id="rem-repeat">
+        <option value="" data-i18n="reminder_no_repeat">Does not repeat</option>
+        <option value="DAILY" data-i18n="reminder_daily">Daily</option>
+        <option value="WEEKLY" data-i18n="reminder_weekly">Weekly</option>
+        <option value="MONTHLY_DATE" data-i18n="reminder_monthly_date">Monthly on this date</option>
+        <option value="MONTHLY_WEEKDAY" data-i18n="reminder_monthly_weekday">Monthly on this weekday</option>
+        <option value="YEARLY" data-i18n="reminder_yearly">Yearly</option>
+      </select>
+    </div>
+    <div class="field field-stack" id="rem-weekdays-wrap" hidden>
+      <label data-i18n="reminder_repeat_on">Repeat on</label>
+      <div class="chip-row" id="rem-weekdays"></div>
+    </div>
   </div>
   <div class="note rem-preview" id="rem-preview"></div>
   <div class="sep"></div>
-  <button class="row" id="rem-save"><svg viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></svg><span data-i18n="reminder_save">Save reminder</span></button>
-  <button class="row" id="rem-done"><svg viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg><span data-i18n="reminder_mark_done">Mark as done</span></button>
-  <button class="row" id="rem-postpone"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span data-i18n="reminder_postpone">Postpone 1 day</span></button>
+  <div class="menu-stack">
+    <button type="button" class="row" id="rem-save"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l5 5L20 6"/></svg><span data-i18n="reminder_save">Save reminder</span></button>
+    <button type="button" class="row" id="rem-done"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg><span data-i18n="reminder_mark_done">Mark as done</span></button>
+    <button type="button" class="row" id="rem-postpone"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span data-i18n="reminder_postpone">Postpone 1 day</span></button>
+  </div>
   <div class="sep"></div>
-  <button class="row danger" id="rem-remove"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13"/></svg><span data-i18n="reminder_remove">Remove reminder</span></button>
+  <div class="menu-stack">
+    <button type="button" class="row danger" id="rem-remove"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13"/></svg><span data-i18n="reminder_remove">Remove reminder</span></button>
+  </div>
 </div>
 
-<div class="sheet" id="sheet-note" role="dialog" aria-modal="false" aria-label="Note" aria-hidden="true">
-  <h3 data-i18n="action_note_options">Note</h3>
-  <button class="row" id="ni-duplicate"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg><span data-i18n="action_duplicate">Duplicate</span></button>
-  <button class="row" id="ni-share"><svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.5"/><circle cx="17" cy="6" r="2.5"/><circle cx="17" cy="18" r="2.5"/><path d="M8.2 10.8l6.6-3.6M8.2 13.2l6.6 3.6"/></svg><span data-i18n="action_share">Share as text</span></button>
+<div class="sheet" id="sheet-note" role="dialog" aria-modal="true" aria-label="Note" aria-hidden="true">
+  <div class="sheet-head">
+    <h3 data-i18n="action_note_options">Note</h3>
+    <button type="button" class="sheet-iconbtn" data-close-sheet aria-label="Close">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+    </button>
+  </div>
+  <div class="menu-stack">
+    <button type="button" class="row" id="ni-duplicate"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg><span data-i18n="action_duplicate">Duplicate</span></button>
+    <button type="button" class="row" id="ni-share"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="2.5"/><circle cx="17" cy="6" r="2.5"/><circle cx="17" cy="18" r="2.5"/><path d="M8.2 10.8l6.6-3.6M8.2 13.2l6.6 3.6"/></svg><span data-i18n="action_share">Share as text</span></button>
+  </div>
   <div class="sep"></div>
-  <button class="row danger" id="ni-delete"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/><path d="M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13"/></svg><span data-i18n="action_delete">Delete</span></button>
+  <div class="menu-stack">
+    <button type="button" class="row danger" id="ni-delete"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/><path d="M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13"/></svg><span data-i18n="action_delete">Delete</span></button>
+  </div>
 </div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -243,105 +334,91 @@
 
 <div class="scrim" id="scrim"></div>
 
-<div class="sheet" id="sheet-about" role="dialog" aria-modal="false" aria-label="About" aria-hidden="true">
-  <div class="sheet-handle" aria-hidden="true"></div>
-  <h3>About</h3>
+<div class="sheet" id="sheet-about" role="dialog" aria-modal="true" aria-label="About" aria-hidden="true">
+  <div class="sheet-head">
+    <button type="button" class="sheet-iconbtn" data-back-sheet="sheet-main" aria-label="Back to menu">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+    </button>
+    <h3>About</h3>
+    <button type="button" class="sheet-iconbtn" data-close-sheet aria-label="Close">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+    </button>
+  </div>
   <div class="about-body">
     <p class="about-title">Seclusa Notes</p>
-    <p class="about-version">Version 0.2.16</p>
+    <p class="about-version">Version 0.2.17</p>
     <p>Private notes. Everything stays on this device — no accounts, no tracking, no servers.</p>
     <h4>Licence</h4>
-    <p><strong>Apache-2.0.</strong> Derived from <strong>Another notes app</strong> by maltaisn
-      (<a href="https://github.com/maltaisn/another-notes-app" target="_blank" rel="noopener noreferrer">github.com/maltaisn/another-notes-app</a>);
-      the notes schema and ranking remain compatible. Not relicensed.</p>
-    <p>Source: <a href="https://github.com/ambr3/notes" target="_blank" rel="noopener noreferrer">github.com/ambr3/notes</a>.
+    <p><strong>GPL-3.0.</strong> Source: <a href="https://github.com/ambr3/notes" target="_blank" rel="noopener noreferrer">github.com/ambr3/notes</a>.
       Details in the <a href="https://github.com/ambr3/notes/blob/main/README.md" target="_blank" rel="noopener noreferrer">README</a>
       and <a href="https://github.com/ambr3/notes/blob/main/PRIVACY_POLICY.md" target="_blank" rel="noopener noreferrer">privacy policy</a>.</p>
     <h4>Privacy</h4>
     <p>No analytics, cookies, or network calls for your notes after the app shell is loaded.</p>
     <h4>Backup</h4>
     <p class="about-warn"><strong>Back up regularly.</strong> Everything lives only in this browser. If you clear site data, cookies, or the browser cache, <strong>all notes are permanently deleted</strong> and cannot be recovered without a backup file.</p>
-    <p>Use the <strong>Backup</strong> sheet to save or restore your notes (optional encryption).</p>
+    <p>Use <strong>Backup</strong> in the menu to save or restore your notes (optional encryption).</p>
   </div>
 </div>
 
-<div class="sheet" id="sheet-theme" role="dialog" aria-modal="false" aria-label="Theme" aria-hidden="true">
-  <div class="sheet-handle" aria-hidden="true"></div>
-  <h3>Theme</h3>
-  <p class="note">Mode</p>
+<div class="sheet" id="sheet-theme" role="dialog" aria-modal="true" aria-label="Theme" aria-hidden="true">
+  <div class="sheet-head">
+    <button type="button" class="sheet-iconbtn" data-back-sheet="sheet-main" aria-label="Back to menu">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+    </button>
+    <h3>Theme</h3>
+    <button type="button" class="sheet-iconbtn" data-close-sheet aria-label="Close">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+    </button>
+  </div>
+  <p class="menu-label">Mode</p>
   <div class="theme-mode-row" role="group" aria-label="Colour mode">
     <button type="button" class="theme-chip" data-theme-opt="system" role="menuitemradio" aria-checked="false">System</button>
     <button type="button" class="theme-chip" data-theme-opt="light" role="menuitemradio" aria-checked="false">Light</button>
     <button type="button" class="theme-chip" data-theme-opt="dark" role="menuitemradio" aria-checked="false">Dark</button>
   </div>
-  <p class="note">Background</p>
-  <div class="theme-swatches" role="group" aria-label="Background style">
-    <button type="button" class="theme-swatch" data-bg-opt="grid" aria-label="Lines" title="Orange lines" role="menuitemradio" aria-checked="false"></button>
-    <button type="button" class="theme-swatch" data-bg-opt="blue" aria-label="Blue" role="menuitemradio" aria-checked="false"></button>
-    <button type="button" class="theme-swatch" data-bg-opt="lightblue" aria-label="Light blue" role="menuitemradio" aria-checked="false"></button>
-    <button type="button" class="theme-swatch" data-bg-opt="teal" aria-label="Teal" role="menuitemradio" aria-checked="false"></button>
-    <button type="button" class="theme-swatch" data-bg-opt="green" aria-label="Green" role="menuitemradio" aria-checked="false"></button>
-    <button type="button" class="theme-swatch" data-bg-opt="yellow" aria-label="Yellow" role="menuitemradio" aria-checked="false"></button>
-    <button type="button" class="theme-swatch" data-bg-opt="orange" aria-label="Orange" role="menuitemradio" aria-checked="false"></button>
-    <button type="button" class="theme-swatch" data-bg-opt="red" aria-label="Red" role="menuitemradio" aria-checked="false"></button>
-    <button type="button" class="theme-swatch" data-bg-opt="purple" aria-label="Purple" role="menuitemradio" aria-checked="false"></button>
-    <button type="button" class="theme-swatch" data-bg-opt="black" aria-label="Black" role="menuitemradio" aria-checked="false"></button>
-    <button type="button" class="theme-swatch" data-bg-opt="white" aria-label="White" role="menuitemradio" aria-checked="false"></button>
-    <label class="theme-swatch theme-swatch-custom" id="bg-custom-swatch" data-bg-opt="custom" title="Custom colour" aria-label="Custom colour" role="menuitemradio" aria-checked="false">
-      <input type="color" id="bg-custom-picker" value="#5faff0" aria-label="Pick a custom background colour">
-    </label>
-  </div>
 </div>
 
-<div class="sheet" id="sheet-backup" role="dialog" aria-modal="false" aria-label="Backup" aria-hidden="true">
-  <div class="sheet-handle" aria-hidden="true"></div>
-  <h3>Backup</h3>
+<div class="sheet" id="sheet-backup" role="dialog" aria-modal="true" aria-label="Backup" aria-hidden="true">
+  <div class="sheet-head">
+    <button type="button" class="sheet-iconbtn" data-back-sheet="sheet-main" aria-label="Back to menu">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+    </button>
+    <h3>Backup</h3>
+    <button type="button" class="sheet-iconbtn" data-close-sheet aria-label="Close">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+    </button>
+  </div>
   <p class="note">One JSON file with your notes and labels. Stored only where you save or share it.</p>
   <p class="note about-warn"><strong>Warning:</strong> clearing browser data deletes everything. Export a backup before clearing or switching devices.</p>
   <p class="note" id="bu-last">Last backup: never</p>
   <p class="note about-warn" id="bu-nag" hidden></p>
-  <button class="row" id="bu-share">
-    <svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.5"/><circle cx="17" cy="6" r="2.5"/><circle cx="17" cy="18" r="2.5"/><path d="M8.2 10.8l6.6-3.6M8.2 13.2l6.6 3.6"/></svg>
-    <span>Share backup…</span>
-  </button>
-  <button class="row" id="bu-export">
-    <svg viewBox="0 0 24 24"><path d="M12 3v12"/><path d="M8 11l4 4 4-4"/><path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg>
-    <span>Save / Download backup…</span>
-  </button>
-  <button class="row" id="bu-share-enc" hidden>
-    <svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><circle cx="18" cy="5" r="2.5"/><path d="M14.5 6.5l2.2-1.2"/></svg>
-    <span>Share encrypted backup…</span>
-  </button>
-  <button class="row" id="bu-export-enc" hidden>
-    <svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
-    <span>Save / Download encrypted…</span>
-  </button>
+  <div class="menu-stack">
+    <button type="button" class="row" id="bu-share">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="2.5"/><circle cx="17" cy="6" r="2.5"/><circle cx="17" cy="18" r="2.5"/><path d="M8.2 10.8l6.6-3.6M8.2 13.2l6.6 3.6"/></svg>
+      <span>Share backup…</span>
+    </button>
+    <button type="button" class="row" id="bu-export">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="M8 11l4 4 4-4"/><path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg>
+      <span>Save / Download backup…</span>
+    </button>
+    <button type="button" class="row" id="bu-share-enc" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><circle cx="18" cy="5" r="2.5"/><path d="M14.5 6.5l2.2-1.2"/></svg>
+      <span>Share encrypted backup…</span>
+    </button>
+    <button type="button" class="row" id="bu-export-enc" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+      <span>Save / Download encrypted…</span>
+    </button>
+  </div>
   <p class="note">Encrypted backups use <strong>AES-256-GCM</strong> with a key from <strong>PBKDF2-HMAC-SHA512</strong> (210,000 iterations). Your password is never stored; if you lose it, the file cannot be opened.</p>
   <p class="note">This app never holds a folder handle; the copy only exists where you put it.</p>
-  <button class="row" id="bu-import">
-    <svg viewBox="0 0 24 24"><path d="M12 15V3"/><path d="M8 7l4-4 4 4"/><path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg>
-    <span>Restore backup</span>
-  </button>
+  <div class="menu-stack">
+    <button type="button" class="row" id="bu-import">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3"/><path d="M8 7l4-4 4 4"/><path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg>
+      <span>Restore backup</span>
+    </button>
+  </div>
 </div>
-
-<nav id="app-nav" aria-label="App">
-  <button type="button" class="app-nav-btn" data-pane="notes" aria-current="page">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h9l5 5v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path d="M14 4v5h5"/></svg>
-    <span>Notes</span>
-  </button>
-  <button type="button" class="app-nav-btn" id="theme-toggle" aria-pressed="false" title="Theme settings" aria-haspopup="dialog" aria-controls="sheet-theme">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 14.5A8.5 8.5 0 0 1 9.5 3 7 7 0 1 0 21 14.5z"/></svg>
-    <span id="theme-toggle-label">Theme</span>
-  </button>
-  <button type="button" class="app-nav-btn" data-action="backup" id="nav-backup" aria-haspopup="dialog" aria-controls="sheet-backup">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="M8 11l4 4 4-4"/><path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg>
-    <span>Backup</span>
-  </button>
-  <button type="button" class="app-nav-btn" data-action="about" id="nav-about" aria-haspopup="dialog" aria-controls="sheet-about">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 10v6M12 7h.01"/></svg>
-    <span>About</span>
-  </button>
-</nav>
 
 <input type="file" id="backup-file-input" accept="application/json,.json,.enc.json" hidden>
 <script src="src/core.js"></script>

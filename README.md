@@ -10,7 +10,7 @@ A private notebook for your phone or computer.
 
 ## Licence
 
-Based on [Another Notes App](https://github.com/maltaisn/another-notes-app) by maltaisn, licensed under Apache-2.0. See [LICENSE](LICENSE) and [LICENSE-APACHE-2.0.txt](LICENSE-APACHE-2.0.txt).
+GPL-3.0. See [LICENSE](LICENSE) and [LICENSE-GPL-3.0](LICENSE-GPL-3.0).
 
 DM Sans and Sora fonts are included under the SIL Open Font License 1.1 (notices are in `assets/fonts/`).
 

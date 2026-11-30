@@ -2,10 +2,7 @@
    Share and Save are separate actions (no silent fallback between them). */
 (function () {
   const FORMAT = "seclusa-notes";
-  /* Older combined notes+calendar backups used this name. They still restore
-     here: the notes come back and the calendar half is ignored. */
   const LEGACY_FORMAT = "seclusa-nocal";
-  const VERSION = 1;
   const LAST_KEY = "seclusa-notes-last-backup";
 
   function stamp() {
@@ -28,15 +25,8 @@
     refreshBackupMeta();
   }
 
-  /* Wrapper the importer recognises. `notes` holds the Another-notes-app
-     schema document from serialize() so Android exports and plain schema
-     files still import through the fallback path below. */
   function buildBackup() {
-    return {
-      format: FORMAT,
-      version: VERSION,
-      notes: JSON.parse(serialize()),
-    };
+    return JSON.parse(serialize());
   }
 
   async function preparePayload(encrypted) {
@@ -83,9 +73,7 @@
   async function exportBackup(encrypted) {
     const prepared = await preparePayload(encrypted);
     if (!prepared) return;
-    // Password is asked before the save picker opens, so a cancelled prompt
-    // never leaves an empty file behind.
-    const blob = new Blob([prepared.text], { type: "application/json" });
+    const blob = new Blob([prepared.text], { type: prepared.type });
     const how = await saveBlob(blob, prepared.name);
     if (how === null) return;
     markBackupDone();
@@ -119,35 +107,45 @@
       }
     }
 
-    if (parsed && (parsed.format === FORMAT || parsed.format === LEGACY_FORMAT)) {
-      const legacy = parsed.format === LEGACY_FORMAT;
-      if (!parsed.notes || typeof parsed.notes !== "object") {
-        throw new BadData("This backup has no notes in it.");
+    if (!parsed || typeof parsed !== "object" || !parsed.notes || typeof parsed.notes !== "object") {
+      throw new BadData("File is not a Seclusa Notes backup.");
+    }
+
+    const isKnownFormat = parsed.format === FORMAT || parsed.format === LEGACY_FORMAT;
+    const legacyNocal = parsed.format === LEGACY_FORMAT;
+    if (!isKnownFormat) {
+      if (typeof parsed.version !== "number") {
+        throw new BadData("File is not a Seclusa Notes backup.");
       }
-      const result = await act("Restore notes", () =>
-        importData(JSON.stringify(parsed.notes)),
+      const ok = await confirmDialog(
+        tr("dialog_import_other_title"),
+        tr("dialog_import_other_body"),
+        tr("action_import"),
       );
-      const bits = [];
-      if (result.inserted) bits.push(result.inserted + " notes added");
-      if (result.merged) bits.push(result.merged + " notes updated");
-      if (result.labels) bits.push(result.labels + " labels");
-      if (result.skipped) bits.push(result.skipped + " skipped as invalid");
-      if (typeof render === "function") render();
-      toast(
-        "Restored: " + (bits.join(", ") || "nothing new") +
-        (legacy ? " (calendar part ignored — this app is notes only)" : ""),
-      );
-      return;
+      if (!ok) return;
     }
 
-    // Plain Another-notes-app schema ({ version, notes, labels }) or an older
-    // export that omitted the seclusa-notes wrapper.
-    if (parsed && parsed.notes !== undefined) {
-      await importText(JSON.stringify(parsed));
-      return;
+    // Flush and close any open note so restore never leaves a stale editor open.
+    if (typeof closeEditor === "function" && typeof editing !== "undefined" && editing) {
+      await closeEditor();
     }
 
-    throw new BadData("File is not a Seclusa Notes backup.");
+    const result = await act(tr("action_import"), () =>
+      importData(JSON.stringify(parsed)),
+    );
+    if (typeof reminders !== "undefined" && reminders) reminders.reschedule();
+    if (typeof render === "function") render();
+
+    const bits = [];
+    if (result.inserted) bits.push(result.inserted + " added");
+    if (result.merged) bits.push(result.merged + " updated");
+    if (result.renamed) bits.push(result.renamed + " duplicated");
+    if (result.labels) bits.push(result.labels + " labels");
+    if (result.skipped) bits.push(result.skipped + " skipped as invalid");
+    let msg = tr("toast_imported") + ": " + (bits.join(", ") || "nothing new");
+    if (legacyNocal) msg += " (calendar part ignored)";
+    if (result.futureVersion) msg += " · " + tr("toast_imported_newer");
+    toast(msg);
   }
 
   function wireBackup() {

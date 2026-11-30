@@ -5,8 +5,7 @@ const db = {
   open() {
     if (this._p) return this._p;
     // Private browsing modes and storage-partitioned iframes can leave
-    // indexedDB present but refusing to open. Without this the reference
-    // itself throws a ReferenceError before any handler can run.
+    // indexedDB present but refusing to open.
     if (!this.available) return Promise.reject(new Error("IndexedDB unavailable"));
     this._p = new Promise((resolve, reject) => {
       let req;
@@ -20,24 +19,106 @@ const db = {
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
-      // Another tab is holding an older version open and never closes, so the
-      // upgrade cannot proceed. Without this the promise hangs and every
-      // caller waiting on it stalls forever.
       req.onblocked = () => {
         reject(new Error("IndexedDB upgrade blocked"));
-        // The request is still pending. If it succeeds later, close the
-        // connection at once rather than leaving it open for the session.
         req.onsuccess = () => req.result.close();
       };
     });
-    // A rejected promise must not stay cached as this._p, or one transient
-    // failure would poison the database for the rest of the session.
     this._p.catch(() => { this._p = null; });
     return this._p;
   },
-  /* fn returns either a plain value or an IDBRequest. A request resolves on
-     its own success event, which can fire before the transaction commits, so
-     both are awaited before the transaction result is handed back. */
+
+  /* One-time copy from an older browser database name so existing users keep
+     their local notes without creating an empty legacy database on new installs. */
+  async _readLegacy(name) {
+    if (!this.available || !name || name === DB_NAME) return null;
+    try {
+      if (typeof indexedDB.databases === "function") {
+        const list = await indexedDB.databases();
+        if (!list.some((info) => info && info.name === name)) return null;
+      }
+      const oldDb = await new Promise((resolve) => {
+        let req;
+        try { req = indexedDB.open(name, 1); }
+        catch (e) { resolve(null); return; }
+        let created = false;
+        req.onupgradeneeded = () => {
+          created = true;
+          try { req.transaction.abort(); } catch (e) { /* ignore */ }
+        };
+        req.onsuccess = () => {
+          if (created) {
+            req.result.close();
+            resolve(null);
+            return;
+          }
+          resolve(req.result);
+        };
+        req.onerror = () => resolve(null);
+        req.onblocked = () => resolve(null);
+      });
+      if (!oldDb) return null;
+      try {
+        const hasNotes = oldDb.objectStoreNames.contains("notes");
+        const hasLabels = oldDb.objectStoreNames.contains("labels");
+        const hasMeta = oldDb.objectStoreNames.contains("meta");
+        if (!hasNotes && !hasLabels) return null;
+        const readAll = (storeName) => new Promise((resolve) => {
+          try {
+            const tx = oldDb.transaction([storeName], "readonly");
+            const r = tx.objectStore(storeName).getAll();
+            r.onsuccess = () => resolve(Array.isArray(r.result) ? r.result : []);
+            r.onerror = () => resolve([]);
+          } catch (e) { resolve([]); }
+        });
+        const readMeta = (key) => new Promise((resolve) => {
+          try {
+            const tx = oldDb.transaction(["meta"], "readonly");
+            const r = tx.objectStore("meta").get(key);
+            r.onsuccess = () => resolve(r.result);
+            r.onerror = () => resolve(undefined);
+          } catch (e) { resolve(undefined); }
+        });
+        const notes = hasNotes ? await readAll("notes") : [];
+        const labels = hasLabels ? await readAll("labels") : [];
+        const nextId = hasMeta ? await readMeta("nextId") : undefined;
+        const view = hasMeta ? await readMeta("view") : undefined;
+        return { notes, labels, nextId, view };
+      } finally {
+        oldDb.close();
+      }
+    } catch (e) {
+      return null;
+    }
+  },
+
+  async migrateLegacy() {
+    try {
+      if (await this.getMeta("migratedLegacy")) return false;
+      const existingNotes = await this.getAll("notes");
+      const existingLabels = await this.getAll("labels");
+      if (existingNotes.length || existingLabels.length) {
+        await this.setMeta("migratedLegacy", true);
+        return false;
+      }
+      const legacy = await this._readLegacy(LEGACY_DB_NAME);
+      if (legacy && (legacy.notes.length || legacy.labels.length)) {
+        await this.tx(["notes", "labels", "meta"], "readwrite", (ns, ls, ms) => {
+          for (const n of legacy.notes) ns.put(n);
+          for (const l of legacy.labels) ls.put(l);
+          if (Number.isSafeInteger(legacy.nextId) && legacy.nextId > 0) ms.put(legacy.nextId, "nextId");
+          if (legacy.view && typeof legacy.view === "object") ms.put(legacy.view, "view");
+          ms.put(true, "migratedLegacy");
+        });
+        return true;
+      }
+      await this.setMeta("migratedLegacy", true);
+      return false;
+    } catch (e) {
+      return false;
+    }
+  },
+
   async tx(stores, mode, fn) {
     const d = await this.open();
     return new Promise((resolve, reject) => {
@@ -47,8 +128,6 @@ const db = {
       let ret;
       try { ret = fn(...stores.map((s) => t.objectStore(s))); }
       catch (e) {
-        // A synchronous throw from fn must abort the transaction, or it would
-        // commit and the caller would hang waiting for oncomplete.
         try { t.abort(); } catch (err) { /* already aborting */ }
         reject(e);
         return;
@@ -76,8 +155,5 @@ const db = {
   },
   getMeta(key) { return this.tx(["meta"], "readonly", (m) => m.get(key)); },
   setMeta(key, val) { return this.tx(["meta"], "readwrite", (m) => m.put(val, key)); },
-  /* Fire-and-forget metadata writes. These are preferences, not notes: losing one
-     to a blocked database or a quota error must not surface as an unhandled
-     rejection or interrupt the action that triggered it. */
   setMetaSafe(key, val) { return this.setMeta(key, val).catch(() => {}); },
 };

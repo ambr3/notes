@@ -51,6 +51,15 @@ function wire() {
 
   $("btn-menu").onclick = () => showSheet("sheet-main");
   $("scrim").onclick = closeSheet;
+  document.querySelectorAll("[data-close-sheet]").forEach((b) => {
+    b.onclick = closeSheet;
+  });
+  document.querySelectorAll("[data-back-sheet]").forEach((b) => {
+    b.onclick = () => {
+      const target = b.dataset.backSheet;
+      if (target) showSheet(target);
+    };
+  });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { if (openSheet) closeSheet(); }
     // Inside a text field the browser's own undo/redo is what the user means,
@@ -152,7 +161,7 @@ function wire() {
     await flushEditor();
     const copy = JSON.parse(JSON.stringify(editing));
     delete copy.id;
-    copy.rank = null;
+    copy.order = null;
     copy.title = (copy.title || tr("sort_title")) + " (copy)";
     copy.added = Date.now();
     copy.modified = Date.now();
@@ -203,13 +212,14 @@ function wire() {
   $("row-type").onclick = convertNote;
   $("row-save-date").onclick = async () => {
     if (!editing || editingId === null) return;
-    // Only the modified stamp: created stays put. doFlush also preserves
-    // added, so this has to go through the store rather than the draft alone.
+    const existing = store.notes.get(editingId);
+    if (!existing) return;
+    // Only the modified stamp: created stays put.
     const stamp = Date.now();
     editing.modified = stamp;
     await act(tr("action_edit_note"), () => store.put({
-      ...editing, id: editingId, added: editing.added, modified: stamp,
-      rank: editing.rank, status: editing.status, pinned: editing.pinned,
+      ...editing, id: editingId, added: existing.added, modified: stamp,
+      order: existing.order, status: editing.status, pinned: editing.pinned,
       reminder: editing.reminder,
     }), "note:" + editingId);
     $("v-modified").textContent = showDate(editing.modified);
@@ -299,6 +309,15 @@ function wire() {
   }
 
   if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
-    navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).catch(() => {});
+    let swUrl = "sw.js";
+    if (typeof trustedTypes !== "undefined" && typeof trustedTypes.createPolicy === "function") {
+      try {
+        const policy = trustedTypes.createPolicy("seclusa-sw", {
+          createScriptURL: (u) => (u === "sw.js" ? u : ""),
+        });
+        swUrl = policy.createScriptURL("sw.js");
+      } catch (e) { /* policy already created */ }
+    }
+    navigator.serviceWorker.register(swUrl, { updateViaCache: "none" }).catch(() => {});
   }
 })();

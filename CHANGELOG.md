@@ -2,6 +2,21 @@
 
 All notable changes to **Seclusa Notes**.
 
+## 0.2.17 — 2026-11-30
+
+### Changed
+- Removed the bottom navigation bar and organised menu options into floating squircle cards (`Menu`, `Sort order`, `Theme`, `Backup`, `About`, and note sheets).
+- Simplified the Theme card to System / Light / Dark only (keeping the default orange ruled lines and clearing any previously saved solid background).
+- Added the standard Seclusa footer (`GPL-3.0 · Made with ❤️ 🇬🇧 · v0.2.17`).
+- Replaced all remaining upstream-derived ordering, recurrence, database, and backup schema code with native Seclusa Notes implementations (preserving migration for local notes and restore compatibility for older backups), and moved the app fully to **GPL-3.0**.
+
+### Fixed
+- Service worker registration now uses a strict `seclusa-sw` Trusted Types policy so offline installation works under `require-trusted-types-for 'script'`.
+- Reminders scheduled more than 6 hours ahead now set a wake-up timer so they fire if the tab stays open.
+- Erasing all notes or restoring a backup closes any open editor cleanly instead of leaving a stale note open.
+- Drawing editor sizes the canvas before loading a saved PNG and re-validates the image data URL.
+- Removed dead code and unused styles/strings across the app.
+
 ## 0.2.16 — 2026-11-30
 
 ### Changed

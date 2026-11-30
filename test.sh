@@ -30,7 +30,7 @@ fi
 # The version is written in several places. Each one must name the same
 # release, or the cache, the stylesheet URLs and the About sheet disagree.
 version=$(grep -oE 'CACHE_PREFIX \+ "v[0-9.]+' sw.js | grep -oE '[0-9.]+$')
-stale=$(grep -ohE '(\?v=|Version )[0-9.]+' index.html sw.js manifest.webmanifest 2>/dev/null \
+stale=$(grep -ohE '(\?v=|Version |· v)[0-9.]+' index.html sw.js manifest.webmanifest 2>/dev/null \
   | grep -oE '[0-9]+(\.[0-9]+)+' | sort -u | grep -vx "$version" || true)
 if [ -z "$stale" ]; then
   echo "PASS: every version reference is $version"

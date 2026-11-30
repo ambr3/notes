@@ -1,227 +1,301 @@
 /* ------------------------------------------------------------- recurrence
-   The Android app stores recurrence as an RRULE string, produced and consumed
-   by RRuleFormatter. These helpers cover the subset that formatter emits so
-   exports stay importable by the Android app.
-
-   Occurrences are computed in local time, matching RecurrenceFinder, which
-   works on a Calendar in the device time zone. Instants are stored in UTC. */
-const DAY_CODES = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
+   Local-time repeating schedules and reminder helpers for Seclusa Notes.
+   Native schedule shape:
+     { freq: "DAILY", every }
+     { freq: "WEEKLY", every, weekdays: [0..6] }
+     { freq: "MONTHLY", every, dayOfMonth: 1..31 }
+     { freq: "MONTHLY", every, weekday: 0..6, ordinal: 1..5 }
+     { freq: "YEARLY", every, month: 1..12, dayOfMonth: 1..31 }
+   Timestamps are stored as UTC epoch ms; occurrences step in device local time. */
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const DAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const LEGACY_DAY_CODES = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
+const VALID_FREQS = ["DAILY", "WEEKLY", "MONTHLY", "YEARLY"];
+const MAX_INTERVAL = 100000;
 
 const REC = {
-  daily: (interval = 1) => ({ freq: "DAILY", interval }),
-  weekly: (days, interval = 1) => ({ freq: "WEEKLY", interval, byday: days.slice().sort((a, b) => a - b) }),
-  monthlyDate: (day, interval = 1) => ({ freq: "MONTHLY", interval, bymonthday: day }),
-  monthlyWeekday: (ordinal, day, interval = 1) =>
-    ({ freq: "MONTHLY", interval, byday: day, nth: ordinal }),
-  yearly: (month, day, interval = 1) => ({ freq: "YEARLY", interval, bymonth: month, bymonthday: day }),
+  daily: (every = 1) => ({ freq: "DAILY", every }),
+  weekly: (weekdays, every = 1) => ({
+    freq: "WEEKLY",
+    every,
+    weekdays: [...new Set(weekdays)].sort((a, b) => a - b),
+  }),
+  monthlyDate: (dayOfMonth, every = 1) => ({ freq: "MONTHLY", every, dayOfMonth }),
+  monthlyWeekday: (ordinal, weekday, every = 1) => ({ freq: "MONTHLY", every, weekday, ordinal }),
+  yearly: (month, dayOfMonth, every = 1) => ({ freq: "YEARLY", every, month, dayOfMonth }),
 };
 
-function formatRRule(r) {
-  if (!r) return null;
-  const parts = ["FREQ=" + r.freq];
-  if (r.interval && r.interval !== 1) parts.push("INTERVAL=" + r.interval);
-  if (r.freq === "WEEKLY" && r.byday && r.byday.length) {
-    parts.push("BYDAY=" + r.byday.map((d) => DAY_CODES[d]).join(","));
-  } else if (r.freq === "MONTHLY" && r.byday !== undefined && r.byday !== null) {
-    parts.push("BYDAY=" + (r.nth || 1) + DAY_CODES[r.byday]);
-  } else if (r.freq === "MONTHLY" && r.bymonthday) {
-    parts.push("BYMONTHDAY=" + r.bymonthday);
-  }
-  if (r.freq === "YEARLY") {
-    if (r.bymonth) parts.push("BYMONTH=" + r.bymonth);
-    if (r.bymonthday) parts.push("BYMONTHDAY=" + r.bymonthday);
-  }
-  return parts.join(";");
+function clampInterval(v) {
+  const n = parseInt(v, 10);
+  if (!Number.isFinite(n) || n < 1) return 1;
+  return Math.min(n, MAX_INTERVAL);
 }
 
-function parseRRule(s) {
-  if (!s) return null;
-  if (String(s).length > 512) return null;
-  // Collected first and interpreted after, because the meaning of BYDAY depends
-  // on FREQ and an RRULE does not require FREQ to appear first.
-  const parts = {};
-  for (const tok of String(s).split(";")) {
-    const i = tok.indexOf("=");
-    if (i === -1) continue;
-    parts[tok.slice(0, i).toUpperCase()] = tok.slice(i + 1);
+/* Parses a legacy repeat rule string from older v1 backups into a native
+   recurrence object. Returns null for empty or unsupported rules. */
+function parseLegacyRepeat(text) {
+  if (typeof text !== "string") return null;
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length > 512) return null;
+  const fields = {};
+  for (const part of trimmed.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq === -1) continue;
+    fields[part.slice(0, eq).trim().toUpperCase()] = part.slice(eq + 1).trim();
   }
-  const freq = (parts.FREQ || "").toUpperCase();
-  if (!["DAILY", "WEEKLY", "MONTHLY", "YEARLY"].includes(freq)) return null;
-  const out = {
-    freq,
-    interval: Math.max(1, parseInt(parts.INTERVAL, 10) || 1),
-    byday: null, bymonthday: null, bymonth: null, nth: null,
-  };
-  if (parts.BYDAY) {
-    const codes = parts.BYDAY.split(",").slice(0, 14).map((c) => c.trim().toUpperCase()).filter(Boolean);
-    if (freq === "WEEKLY") {
-      const days = [];
-      for (const c of codes) {
-        const d = DAY_CODES.indexOf(c.slice(-2));
-        if (d >= 0) days.push(d);
+  const freq = (fields.FREQ || "").toUpperCase();
+  if (!VALID_FREQS.includes(freq)) return null;
+  const every = clampInterval(fields.INTERVAL || 1);
+
+  if (freq === "DAILY") return REC.daily(every);
+
+  if (freq === "WEEKLY") {
+    const weekdays = [];
+    if (fields.BYDAY) {
+      const tokens = fields.BYDAY.split(",").slice(0, 14);
+      for (const tok of tokens) {
+        const idx = LEGACY_DAY_CODES.indexOf(tok.trim().toUpperCase().slice(-2));
+        if (idx >= 0 && !weekdays.includes(idx)) weekdays.push(idx);
       }
-      out.byday = days.sort((a, b) => a - b);
-    } else {
-      // Monthly-by-weekday form: an optional ordinal then a day code.
-      const m = /^([+-]?\d+)?([A-Z]{2})$/.exec(codes[0] || "");
+      weekdays.sort((a, b) => a - b);
+    }
+    return { freq: "WEEKLY", every, weekdays };
+  }
+
+  if (freq === "MONTHLY") {
+    if (fields.BYDAY) {
+      const tok = fields.BYDAY.split(",")[0].trim().toUpperCase();
+      const m = /^([+-]?\d+)?([A-Z]{2})$/.exec(tok);
       if (m) {
-        out.nth = m[1] ? parseInt(m[1], 10) : 1;
-        const d = DAY_CODES.indexOf(m[2]);
-        // A two-letter code that is not a weekday leaves byday null, which the
-        // recurrence code reads as "no weekday given" rather than day -1.
-        out.byday = d >= 0 ? d : null;
+        const weekday = LEGACY_DAY_CODES.indexOf(m[2]);
+        const ordinal = m[1] ? parseInt(m[1], 10) : 1;
+        if (weekday >= 0 && Number.isFinite(ordinal) && ordinal >= 1 && ordinal <= 5) {
+          return REC.monthlyWeekday(ordinal, weekday, every);
+        }
       }
     }
+    const dayOfMonth = parseInt(fields.BYMONTHDAY, 10);
+    return Number.isFinite(dayOfMonth) && dayOfMonth >= 1 && dayOfMonth <= 31
+      ? REC.monthlyDate(dayOfMonth, every)
+      : { freq: "MONTHLY", every };
   }
-  if (parts.BYMONTHDAY) {
-    const n = parseInt(parts.BYMONTHDAY, 10);
-    if (Number.isFinite(n)) out.bymonthday = n;
+
+  const month = parseInt(fields.BYMONTH, 10);
+  const dayOfMonth = parseInt(fields.BYMONTHDAY, 10);
+  const out = { freq: "YEARLY", every };
+  if (Number.isFinite(month) && month >= 1 && month <= 12) out.month = month;
+  if (Number.isFinite(dayOfMonth) && dayOfMonth >= 1 && dayOfMonth <= 31) out.dayOfMonth = dayOfMonth;
+  return out;
+}
+
+/* Validates and normalises either a native recurrence object or an older
+   stored shape (interval/byday/bymonthday/bymonth/nth or legacy rule string). */
+function normalizeRecurrence(raw) {
+  if (raw == null) return null;
+  if (typeof raw === "string") return parseLegacyRepeat(raw);
+  if (typeof raw !== "object") return null;
+
+  const freq = typeof raw.freq === "string" ? raw.freq.toUpperCase() : "";
+  if (!VALID_FREQS.includes(freq)) return null;
+  const rawEvery = raw.every !== undefined ? raw.every : raw.interval;
+  if (rawEvery !== undefined && rawEvery !== null) {
+    if (typeof rawEvery !== "number" || !Number.isFinite(rawEvery) || rawEvery < 1 || rawEvery > MAX_INTERVAL) {
+      return null;
+    }
   }
-  if (parts.BYMONTH) {
-    const n = parseInt(parts.BYMONTH, 10);
-    if (Number.isFinite(n)) out.bymonth = n;
+  const every = clampInterval(rawEvery == null ? 1 : rawEvery);
+
+  if (freq === "DAILY") return { freq: "DAILY", every };
+
+  if (freq === "WEEKLY") {
+    const src = Array.isArray(raw.weekdays) ? raw.weekdays : (Array.isArray(raw.byday) ? raw.byday : []);
+    const weekdays = [];
+    for (const d of src.slice(0, 14)) {
+      if (typeof d !== "number" || !Number.isInteger(d) || d < 0 || d > 6) return null;
+      if (!weekdays.includes(d)) weekdays.push(d);
+    }
+    weekdays.sort((a, b) => a - b);
+    return { freq: "WEEKLY", every, weekdays };
+  }
+
+  if (freq === "MONTHLY") {
+    const rawWeekday = raw.weekday !== undefined ? raw.weekday : raw.byday;
+    if (rawWeekday !== undefined && rawWeekday !== null) {
+      if (typeof rawWeekday !== "number" || !Number.isInteger(rawWeekday) || rawWeekday < 0 || rawWeekday > 6) {
+        return null;
+      }
+      const rawOrd = raw.ordinal !== undefined ? raw.ordinal : raw.nth;
+      const ordinal = rawOrd == null ? 1 : parseInt(rawOrd, 10);
+      if (!Number.isInteger(ordinal) || ordinal < 1 || ordinal > 5) return null;
+      return { freq: "MONTHLY", every, weekday: rawWeekday, ordinal };
+    }
+    const rawDom = raw.dayOfMonth !== undefined ? raw.dayOfMonth : raw.bymonthday;
+    if (rawDom !== undefined && rawDom !== null) {
+      const dom = parseInt(rawDom, 10);
+      if (!Number.isInteger(dom) || dom < 1 || dom > 31) return null;
+      return { freq: "MONTHLY", every, dayOfMonth: dom };
+    }
+    return { freq: "MONTHLY", every };
+  }
+
+  const out = { freq: "YEARLY", every };
+  const rawMonth = raw.month !== undefined ? raw.month : raw.bymonth;
+  const rawDom = raw.dayOfMonth !== undefined ? raw.dayOfMonth : raw.bymonthday;
+  if (rawMonth !== undefined && rawMonth !== null) {
+    const mo = parseInt(rawMonth, 10);
+    if (!Number.isInteger(mo) || mo < 1 || mo > 12) return null;
+    out.month = mo;
+  }
+  if (rawDom !== undefined && rawDom !== null) {
+    const dom = parseInt(rawDom, 10);
+    if (!Number.isInteger(dom) || dom < 1 || dom > 31) return null;
+    out.dayOfMonth = dom;
   }
   return out;
 }
 
-/* Nth weekday of a month, e.g. the 2nd Friday. Returns null when the month has
-   no such weekday, which is why month lengths need checking. */
-function nthWeekdayOfMonth(year, month, day, nth) {
-  const first = new Date(year, month, 1);
-  const offset = (day - first.getDay() + 7) % 7;
-  const d = new Date(year, month, 1 + offset + (nth - 1) * 7);
-  return d.getMonth() === month ? d : null;
+/* Returns the Nth occurrence of `weekday` (0=Sun..6=Sat) in `year`/`month`
+   (0-indexed), or null if the month has fewer than `ordinal` occurrences. */
+function nthWeekdayOfMonth(year, month, weekday, ordinal) {
+  const firstDay = new Date(year, month, 1).getDay();
+  const delta = (weekday - firstDay + 7) % 7;
+  const day = 1 + delta + (ordinal - 1) * 7;
+  const date = new Date(year, month, day);
+  return date.getMonth() === month ? date : null;
 }
 
-/* First occurrence strictly after `after`. `from` is the series start, whose
-   time of day every occurrence inherits. Returns an epoch ms, or null. */
-function nextOccurrence(rec, from, after, limitYears = 12) {
-  if (!rec || !rec.freq) return null;
-  const step = Math.max(1, rec.interval || 1);
-  const base = new Date(from);
-  // Milliseconds must be carried through, otherwise the first occurrence can
-  // land up to 999ms before the series start and count as already overdue.
-  const withTime = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate(),
-    base.getHours(), base.getMinutes(), base.getSeconds(), base.getMilliseconds()).getTime();
-  const horizon = new Date(after).getFullYear() + limitYears;
-  let guard = 0;
-  const tick = () => { if (++guard > 20000) throw new Error("recurrence search exhausted"); };
+function daysInMonth(year, month) {
+  return new Date(year, month + 1, 0).getDate();
+}
+
+/* First occurrence strictly after `afterMs`, preserving the local wall-clock
+   time (including milliseconds) of `startMs`. Returns epoch ms or null. */
+function nextOccurrence(rawRec, startMs, afterMs, limitYears = 12) {
+  const rec = normalizeRecurrence(rawRec);
+  if (!rec) return null;
+  const step = rec.every || 1;
+  const base = new Date(startMs);
+  const hh = base.getHours(), mm = base.getMinutes(), ss = base.getSeconds(), ms = base.getMilliseconds();
+  const atLocal = (y, mo, da) => new Date(y, mo, da, hh, mm, ss, ms).getTime();
+  const maxYear = new Date(afterMs).getFullYear() + limitYears;
+  let iterations = 0;
+  const checkBudget = () => {
+    if (++iterations > 20000) throw new Error("recurrence search exhausted");
+  };
 
   if (rec.freq === "DAILY") {
-    let d = new Date(base.getFullYear(), base.getMonth(), base.getDate());
-    while (d.getFullYear() <= horizon) {
-      const ms = withTime(d);
-      if (ms > after) return ms;
-      d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + step);
-      tick();
+    let cursor = new Date(base.getFullYear(), base.getMonth(), base.getDate());
+    while (cursor.getFullYear() <= maxYear) {
+      const t = atLocal(cursor.getFullYear(), cursor.getMonth(), cursor.getDate());
+      if (t > afterMs) return t;
+      cursor = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + step);
+      checkBudget();
     }
     return null;
   }
 
   if (rec.freq === "WEEKLY") {
-    const days = rec.byday && rec.byday.length ? rec.byday : [base.getDay()];
-    // Within a Monday-anchored week the days must be walked in calendar order.
-    // Sorting by JS day index would put Sunday before Saturday and fire a
-    // Sat+Sun rule on the wrong day of the first week.
-    const ordered = days.slice().sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7));
-    // Anchor on Monday so INTERVAL counts whole weeks.
-    const bs = new Date(base.getFullYear(), base.getMonth(), base.getDate());
-    const anchor = (d) => d.getDate() - ((d.getDay() + 6) % 7);
-    const weekStart = new Date(bs.getFullYear(), bs.getMonth(), anchor(bs));
-    let w = new Date(weekStart);
-    while (w.getFullYear() <= horizon) {
-      const monday = w.getDate();
-      for (const day of ordered) {
-        // `day` is a JS day of week where 0 is Sunday, so it needs converting
-        // to an offset from the Monday that starts the week.
-        const ms = withTime(new Date(w.getFullYear(), w.getMonth(), monday + ((day + 6) % 7)));
-        if (ms > after) return ms;
+    const picked = rec.weekdays && rec.weekdays.length ? rec.weekdays : [base.getDay()];
+    // Order Monday..Sunday so a Monday-anchored week walks in calendar order.
+    const ordered = picked.slice().sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7));
+    const offsetFromMon = (base.getDay() + 6) % 7;
+    let monday = new Date(base.getFullYear(), base.getMonth(), base.getDate() - offsetFromMon);
+    while (monday.getFullYear() <= maxYear) {
+      for (const wd of ordered) {
+        const dayOffset = (wd + 6) % 7;
+        const t = atLocal(monday.getFullYear(), monday.getMonth(), monday.getDate() + dayOffset);
+        if (t > afterMs) return t;
       }
-      w = new Date(w.getFullYear(), w.getMonth(), w.getDate() + 7 * step);
-      tick();
+      monday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 7 * step);
+      checkBudget();
     }
     return null;
   }
 
   if (rec.freq === "MONTHLY") {
-    let m = new Date(base.getFullYear(), base.getMonth(), 1);
-    while (m.getFullYear() <= horizon) {
-      const y = m.getFullYear(), mo = m.getMonth();
+    let year = base.getFullYear();
+    let month = base.getMonth();
+    while (year <= maxYear) {
       let day = null;
-      if (rec.byday !== undefined && rec.byday !== null) {
-        const d = nthWeekdayOfMonth(y, mo, rec.byday, rec.nth || 1);
-        if (d) day = d.getDate();
+      if (rec.weekday !== undefined && rec.weekday !== null) {
+        const hit = nthWeekdayOfMonth(year, month, rec.weekday, rec.ordinal || 1);
+        if (hit) day = hit.getDate();
       } else {
-        const dom = rec.bymonthday || base.getDate();
-        // Months lacking that day are skipped rather than clamped, which is
-        // what an RRULE BYMONTHDAY means.
-        if (new Date(y, mo, dom).getMonth() === mo) day = dom;
+        const targetDay = rec.dayOfMonth || base.getDate();
+        if (targetDay <= daysInMonth(year, month)) day = targetDay;
       }
       if (day !== null) {
-        const ms = withTime(new Date(y, mo, day));
-        if (ms > after) return ms;
+        const t = atLocal(year, month, day);
+        if (t > afterMs) return t;
       }
-      m = new Date(y, mo + step, 1);
-      tick();
+      const nextMonth = month + step;
+      year += Math.floor(nextMonth / 12);
+      month = nextMonth % 12;
+      checkBudget();
     }
     return null;
   }
 
   if (rec.freq === "YEARLY") {
-    let y = base.getFullYear();
-    const mo = (rec.bymonth || base.getMonth() + 1) - 1;
-    const dom = rec.bymonthday || base.getDate();
-    while (y <= horizon) {
-      if (new Date(y, mo, dom).getMonth() === mo) {
-        const ms = withTime(new Date(y, mo, dom));
-        if (ms > after) return ms;
+    let year = base.getFullYear();
+    const month = (rec.month || base.getMonth() + 1) - 1;
+    const dom = rec.dayOfMonth || base.getDate();
+    while (year <= maxYear) {
+      if (dom <= daysInMonth(year, month)) {
+        const t = atLocal(year, month, dom);
+        if (t > afterMs) return t;
       }
-      y += step;
-      tick();
+      year += step;
+      checkBudget();
     }
     return null;
   }
+
   return null;
 }
 
-/* Human readable summary for the note list and editor. */
-function describeRecurrence(rec) {
+function describeRecurrence(rawRec) {
+  const rec = normalizeRecurrence(rawRec);
   if (!rec) return "";
+  const every = rec.every || 1;
   switch (rec.freq) {
-    case "DAILY": return rec.interval === 1 ? "Daily" : "Every " + rec.interval + " days";
+    case "DAILY":
+      return every === 1 ? "Daily" : "Every " + every + " days";
     case "WEEKLY":
-      if (rec.interval !== 1) return "Every " + rec.interval + " weeks";
-      if (rec.byday && rec.byday.length) {
-        if (rec.byday.length === 7) return tr("recurrence_daily");
-        if (rec.byday.length === 5 && !rec.byday.includes(0) && !rec.byday.includes(6)) return tr("recurrence_weekdays");
-        if (rec.byday.length === 2 && rec.byday.includes(0) && rec.byday.includes(6)) return tr("recurrence_weekends");
-        return rec.byday.map((d) => DAY_SHORT[d]).join(", ");
+      if (every !== 1) return "Every " + every + " weeks";
+      if (rec.weekdays && rec.weekdays.length) {
+        if (rec.weekdays.length === 7) return tr("recurrence_daily");
+        if (rec.weekdays.length === 5 && !rec.weekdays.includes(0) && !rec.weekdays.includes(6)) {
+          return tr("recurrence_weekdays");
+        }
+        if (rec.weekdays.length === 2 && rec.weekdays.includes(0) && rec.weekdays.includes(6)) {
+          return tr("recurrence_weekends");
+        }
+        return rec.weekdays.map((d) => DAY_SHORT[d]).join(", ");
       }
       return "Weekly";
     case "MONTHLY":
-      if (rec.byday !== undefined && rec.byday !== null) {
-        const ord = rec.nth || 1;
-        const name = ["", "first", "second", "third", "fourth", "last"][ord] || ord + "th";
-        return "Monthly on the " + name + " " + DAY_NAMES[rec.byday];
+      if (rec.weekday !== undefined && rec.weekday !== null) {
+        const ord = rec.ordinal || 1;
+        const label = ["", "first", "second", "third", "fourth", "last"][ord] || ord + "th";
+        return "Monthly on the " + label + " " + DAY_NAMES[rec.weekday];
       }
-      return rec.interval === 1 ? "Monthly" : "Every " + rec.interval + " months";
-    case "YEARLY": return rec.interval === 1 ? "Yearly" : "Every " + rec.interval + " years";
-    default: return "Repeats";
+      return every === 1 ? "Monthly" : "Every " + every + " months";
+    case "YEARLY":
+      return every === 1 ? "Yearly" : "Every " + every + " years";
+    default:
+      return "Repeats";
   }
 }
 
-/* ----------------------------------------------------------- reminder model
-   Mirrors the Android Reminder entity: an instant, an optional recurrence,
-   how many times it has fired, and whether the user marked it done. */
+/* ----------------------------------------------------------- reminder model */
 class BadReminder extends Error {}
 
 function createReminder(start, recurrence) {
-  const rec = recurrence || null;
+  const rec = recurrence ? normalizeRecurrence(recurrence) : null;
+  if (recurrence && !rec) throw new BadReminder("Unsupported repeat schedule.");
   let next = start;
   if (rec) {
-    // A recurring reminder must land on a real occurrence.
     const found = nextOccurrence(rec, start, start - 1);
     if (!found) throw new BadReminder("Recurring reminder has no events.");
     next = found;
@@ -229,8 +303,6 @@ function createReminder(start, recurrence) {
   return { start, recurrence: rec, next, count: 1, done: false };
 }
 
-/* Advance a recurring reminder. A non-recurring one returns itself, which is
-   how the Android code detects an exhausted series. */
 function findNextReminder(r) {
   if (!r.recurrence) return r;
   const found = nextOccurrence(r.recurrence, r.start, r.next);
@@ -244,6 +316,7 @@ function postponeReminder(r, when) {
   if (!(when > r.next)) throw new BadReminder("Postponed time must be later.");
   return { ...r, next: when };
 }
+
 const markReminderDone = (r) => ({ ...r, done: true });
 
 const isOverdue = (r, now) => !r.done && r.next <= now;
@@ -253,19 +326,20 @@ function reminderUsable(r) {
   if (typeof r.next !== "number" || !Number.isFinite(r.next)) return false;
   if (r.start != null && (typeof r.start !== "number" || !Number.isFinite(r.start))) return false;
   if (r.recurrence == null) return true;
-  const rec = r.recurrence;
-  if (typeof rec !== "object") return false;
-  if (rec.freq !== "DAILY" && rec.freq !== "WEEKLY" && rec.freq !== "MONTHLY" && rec.freq !== "YEARLY") return false;
-  if (rec.interval != null && !(typeof rec.interval === "number" && Number.isFinite(rec.interval) && rec.interval >= 1 && rec.interval <= 100000)) return false;
-  if (Array.isArray(rec.byday)) {
-    if (rec.byday.length > 14) rec.byday.length = 14;
-    for (let i = 0; i < rec.byday.length; i++) {
-      const d = rec.byday[i];
-      if (rec.freq === "WEEKLY" && (typeof d !== "number" || d < 0 || d > 6)) return false;
-    }
-  }
-  return true;
+  return normalizeRecurrence(r.recurrence) !== null;
 }
+
+function normalizeReminder(r) {
+  if (!reminderUsable(r)) return null;
+  return {
+    start: typeof r.start === "number" && Number.isFinite(r.start) ? r.start : r.next,
+    next: r.next,
+    recurrence: r.recurrence == null ? null : normalizeRecurrence(r.recurrence),
+    count: Math.max(1, parseInt(r.count, 10) || 1),
+    done: r.done === true,
+  };
+}
+
 const reminderKey = (noteId, next) => noteId + "@" + next;
 
 function describeReminder(r) {

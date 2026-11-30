@@ -1,7 +1,6 @@
 /* App shell for Seclusa Notes: Theme sheet, About and Backup sheets.
 
-   Theme mode: system / light / dark under ssc.pref_key_night_mode.
-   Background swatches via SeclusaThemeSheet (ssc.pref_key_bg). */
+   Theme mode: system / light / dark under ssc.pref_key_night_mode. */
 (function () {
   const THEME_KEY = "ssc.pref_key_night_mode";
   const LEGACY_KEY = "privacy_calendar_theme";
@@ -102,12 +101,6 @@
       if (typeof window.refreshNotesBackupMeta === "function") window.refreshNotesBackupMeta();
       showSheet("sheet-backup");
     });
-  }
-
-  const notesBtn = document.querySelector('#app-nav .app-nav-btn[data-pane="notes"]');
-  const listPane = document.querySelector("#pane-notes > main");
-  if (notesBtn && listPane) {
-    notesBtn.addEventListener("click", () => listPane.scrollTo({ top: 0, behavior: "smooth" }));
   }
 
   document.title = "Seclusa Notes";
