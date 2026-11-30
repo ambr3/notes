@@ -2,6 +2,11 @@
 
 All notable changes to **Seclusa Notes**.
 
+## 0.2.16 — 2026-11-30
+
+### Changed
+- Simplified README in plain English and added hobbyist/AI disclaimer.
+
 ## 0.2.15 — 2026-11-14
 
 ### Fixed
