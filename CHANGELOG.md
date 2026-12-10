@@ -2,6 +2,11 @@
 
 All notable changes to **Seclusa Notes**.
 
+## 0.2.18 — 2026-12-10
+
+### Added
+- Long-press a note card (especially on touch) to enter select mode with that note picked, for multi-select archive/trash.
+
 ## 0.2.17 — 2026-11-30
 
 ### Changed

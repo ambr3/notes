@@ -106,10 +106,14 @@ function render() {
 
 /* ------------------------------------------------------------- selection
    Tapping a card in select mode toggles it instead of opening the note. A
-   selection belongs to one folder, so switching tabs clears it. */
+   long-press (especially on touch) enters select mode with that note picked.
+   A selection belongs to one folder, so switching tabs clears it. */
 let selectMode = false;
 let selectStatus = null;
 const selectedIds = new Set();
+/* After a long-press the browser still fires click; ignore it briefly so the
+   note we just selected is not toggled off (or opened) by that ghost click. */
+let ignoreCardClickUntil = 0;
 
 function syncSelection(notes) {
   if (selectStatus !== store.view.status) {
@@ -134,6 +138,15 @@ function syncSelection(notes) {
 function setSelectMode(on) {
   selectMode = on;
   selectedIds.clear();
+  render();
+}
+
+function enterSelectWith(id) {
+  selectMode = true;
+  selectedIds.clear();
+  selectedIds.add(id);
+  selectStatus = store.view.status;
+  ignoreCardClickUntil = Date.now() + 600;
   render();
 }
 
@@ -265,16 +278,73 @@ function renderCard(note, v) {
   el.append(foot);
 
   const open = () => (selectMode ? toggleSelected(note.id) : openEditor(note.id));
-  el.onclick = open;
+  el.onclick = (e) => {
+    if (Date.now() < ignoreCardClickUntil) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    open();
+  };
   el.onkeydown = (e) => {
     if (e.key === "Enter") { e.preventDefault(); open(); }
   };
+
+  if (!selectMode) attachLongPressSelect(el, note.id);
 
   if (v.field === SORT_FIELD.CUSTOM && v.status !== STATUS.DELETED && !selectMode) {
     el.style.touchAction = "pan-y";
     attachDrag(el, note);
   }
   return el;
+}
+
+/* Hold still on a card to enter select mode (phone-friendly multi-select).
+   A small finger move cancels so normal scrolling still works. */
+const LONG_PRESS_MS = 480;
+const LONG_PRESS_MOVE_PX = 10;
+
+function attachLongPressSelect(el, noteId) {
+  let timer = null;
+  let pointerId = null;
+  let x0 = 0;
+  let y0 = 0;
+
+  const clear = () => {
+    if (timer != null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    pointerId = null;
+  };
+
+  el.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || selectMode) return;
+    clear();
+    pointerId = e.pointerId;
+    x0 = e.clientX;
+    y0 = e.clientY;
+    timer = setTimeout(() => {
+      timer = null;
+      pointerId = null;
+      if (selectMode) return;
+      if (navigator.vibrate) navigator.vibrate(10);
+      enterSelectWith(noteId);
+    }, LONG_PRESS_MS);
+  });
+  el.addEventListener("pointermove", (e) => {
+    if (pointerId !== e.pointerId || timer == null) return;
+    if (Math.abs(e.clientX - x0) > LONG_PRESS_MOVE_PX
+      || Math.abs(e.clientY - y0) > LONG_PRESS_MOVE_PX) {
+      clear();
+    }
+  });
+  el.addEventListener("pointerup", clear);
+  el.addEventListener("pointercancel", clear);
+  el.addEventListener("contextmenu", (e) => {
+    // Long-press is select, not a browser menu — especially on touch.
+    if (timer != null || Date.now() < ignoreCardClickUntil) e.preventDefault();
+  });
 }
 
 function noteStatusWord(note) {
@@ -349,15 +419,21 @@ function attachDrag(el, note) {
 
   el.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
-    hold = { id: note.id, pointerId: e.pointerId, y0: e.clientY, active: false };
+    // Wait for a real move before dragging so a long-press can still enter
+    // select mode (mouse used to start the drag immediately).
+    hold = { id: note.id, pointerId: e.pointerId, x0: e.clientX, y0: e.clientY, active: false };
     try { el.setPointerCapture(e.pointerId); } catch (err) { /* capture is best effort */ }
-    if (e.pointerType !== "touch") begin();
   });
   el.addEventListener("pointermove", (e) => {
     if (!hold || hold.pointerId !== e.pointerId) return;
     if (!hold.active) {
-      // A short move is a scroll, a longer one is a drag.
-      if (Math.abs(e.clientY - hold.y0) < 10) return;
+      // A short move is a scroll / long-press, a longer one is a drag.
+      if (Math.abs(e.clientX - hold.x0) < 10 && Math.abs(e.clientY - hold.y0) < 10) return;
+      // Select mode won the hold — do not start a reorder on the stale node.
+      if (selectMode || Date.now() < ignoreCardClickUntil) {
+        hold = null;
+        return;
+      }
       begin();
     }
     e.preventDefault();
