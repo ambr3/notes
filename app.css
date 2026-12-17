@@ -526,6 +526,74 @@ button.meta-pill:active{transform:scale(.98)}
 .chip-row{display:flex;gap:6px;flex-wrap:wrap}
 .rem-preview{padding:8px 4px 2px}
 
+/* Start-up screen. Always dark, like the manifest splash it follows, so the
+   hand-off from Android's splash has no white frame. Accent is the dark-mode
+   orange from seclusa-base.css. Removed by hideSplash() in main.js. */
+.splash{
+  --splash-bg:#0a0a0a;--splash-accent:#e08a3c;--splash-glow:rgba(224,138,60,.4);
+  position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;
+  background:var(--splash-bg);color:#f4f4f4;
+  transition:opacity .4s ease,transform .4s ease;
+}
+.splash.leaving{opacity:0;transform:scale(1.06);pointer-events:none}
+.splash-stage{display:flex;flex-direction:column;align-items:center;gap:0;text-align:center}
+.splash-mark{position:relative;width:104px;height:104px;margin-bottom:26px}
+.splash-mark::before{
+  content:"";position:absolute;inset:-70px;border-radius:50%;
+  background:radial-gradient(circle,var(--splash-glow) 0%,transparent 68%);
+  opacity:0;animation:splash-glow .9s ease-out .05s forwards;
+}
+.splash-logo{
+  position:relative;display:block;width:104px;height:104px;border-radius:24px;
+  opacity:0;animation:splash-pop .6s cubic-bezier(.2,.9,.3,1.25) forwards;
+}
+.splash-ring{
+  position:absolute;inset:-2px;border-radius:28px;border:2px solid var(--splash-accent);
+  opacity:0;animation:splash-ring 1.4s ease-out .6s infinite;
+}
+.splash-orbit{
+  position:absolute;inset:-18px;border-radius:50%;opacity:0;
+  animation:splash-fade .3s ease .6s forwards,splash-spin 1.6s linear .6s infinite;
+}
+.splash-orbit::after{
+  content:"";position:absolute;top:0;left:50%;width:8px;height:8px;margin-left:-4px;
+  border-radius:50%;background:var(--splash-accent);box-shadow:0 0 10px var(--splash-glow);
+}
+.splash-name{
+  font:800 28px/1.15 var(--font-display);letter-spacing:-.02em;
+  opacity:0;animation:splash-rise .5s ease-out .3s forwards;
+}
+.splash-tag{
+  margin-top:8px;font:400 15px/1.4 var(--font-body);color:#a8a8a8;
+  opacity:0;animation:splash-rise .5s ease-out .7s forwards;
+}
+.splash-spin{
+  width:22px;height:22px;margin-top:34px;border-radius:50%;
+  border:2px solid rgba(255,255,255,.14);border-top-color:var(--splash-accent);
+  opacity:0;animation:splash-fade .4s ease 1s forwards,splash-spin .8s linear 1s infinite;
+}
+@keyframes splash-pop{
+  0%{opacity:0;transform:scale(.55)}
+  60%{opacity:1;transform:scale(1.08)}
+  100%{opacity:1;transform:scale(1)}
+}
+@keyframes splash-glow{to{opacity:1}}
+@keyframes splash-rise{
+  from{opacity:0;transform:translateY(14px)}
+  to{opacity:1;transform:translateY(0)}
+}
+@keyframes splash-ring{
+  0%{opacity:.7;transform:scale(1)}
+  100%{opacity:0;transform:scale(1.9)}
+}
+@keyframes splash-fade{to{opacity:1}}
+@keyframes splash-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){
+  .splash{transition:none}
+  .splash-mark::before,.splash-logo,.splash-name,.splash-tag{animation:none;opacity:1}
+  .splash-ring,.splash-orbit,.splash-spin{display:none}
+}
+
 .toast{
   position:fixed;left:50%;bottom:calc(40px + env(safe-area-inset-bottom, 0px));transform:translate(-50%,20px);z-index:60;
   background:var(--text);color:var(--surface);padding:11px 18px;border-radius:99px;font-size:14px;

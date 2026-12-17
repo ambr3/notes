@@ -256,7 +256,29 @@ function wire() {
 }
 
 /* ------------------------------------------------------------------- boot */
+/* The start-up screen stays up for at least SPLASH_MIN_MS from page start so
+   its animation can play even when the app is ready sooner. Reduced motion
+   skips both the animation and the wait. */
+const SPLASH_MIN_MS = 1800;
+const SPLASH_FADE_MS = 400;
+let splashHiding = false;
+
+function hideSplash() {
+  const el = document.getElementById("splash");
+  if (!el || splashHiding) return;
+  splashHiding = true;
+  const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const wait = reduce ? 0 : Math.max(0, SPLASH_MIN_MS - performance.now());
+  setTimeout(() => {
+    if (reduce) { el.remove(); return; }
+    el.classList.add("leaving");
+    setTimeout(() => el.remove(), SPLASH_FADE_MS + 50);
+  }, wait);
+}
+
 (async function boot() {
+  // If storage hangs, never leave the app covered.
+  setTimeout(hideSplash, 5000);
   wire();
   // The locale has to be known before the first render so the markup is
   // translated on screen rather than flashing English first.
@@ -275,6 +297,7 @@ function wire() {
   reminders.permission = reminders.supported ? Notification.permission : "unsupported";
   await reminders.catchUp().catch(() => {});
   render();
+  hideSplash();
   const savedSearch = store.view.search;
   if (typeof savedSearch === "string" && savedSearch) {
     $("search-input").value = savedSearch;

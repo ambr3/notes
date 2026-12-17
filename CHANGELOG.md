@@ -2,6 +2,11 @@
 
 All notable changes to **Seclusa Notes**.
 
+## 0.2.19 — 2026-12-17
+
+### Added
+- Animated start-up screen (logo, name, tagline, accent ring and spinner) that stays up for at least 1.8s and respects reduced motion.
+
 ## 0.2.18 — 2026-12-10
 
 ### Added
