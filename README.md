@@ -8,6 +8,30 @@ A private notebook for your phone or computer.
 - Works offline once loaded and can be added to your home screen. No accounts, no adverts, and everything stays on your device.
 - Open: https://ambr3.github.io/notes/
 
+## Android APK (optional)
+
+**The web app (PWA) is the recommended, most-checked version** — it updates itself and supports reminders.
+
+An optional offline Android APK (built from `android/`) is available on [GitHub Releases](https://github.com/ambr3/notes/releases) if you want your notes kept separate from browser site-data clears:
+
+- Built with AI help; the PWA is still the main version.
+- No `INTERNET` permission — Android blocks all network access.
+- Does **not** auto-update (install new releases manually) and reminders do not work in this version.
+- Uninstalling the APK or clearing its Android app storage still deletes your notes, so keep backups.
+
+### Automated scan results (MobSF)
+
+Scanned the release APK (`0.2.19`, 23 Dec 2026) with [MobSF](https://github.com/MobSF/Mobile-Security-Framework-MobSF) v4.7.2, a free automated scanner. This is a machine check, not an independent security audit.
+
+| Check | Result |
+|---|---|
+| Security score | 100 / 100 |
+| High / Medium / Info / Secure | 0 / 0 / 0 / 1 |
+| Trackers | 0 |
+| Internet permission | None |
+
+The earlier scan (score 94) flagged one library component (`ProfileInstallReceiver`). It has since been removed from the APK.
+
 ## Licence
 
 GPL-3.0. See [LICENSE](LICENSE) and [LICENSE-GPL-3.0](LICENSE-GPL-3.0).

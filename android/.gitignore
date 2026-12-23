@@ -1,0 +1,15 @@
+.gradle/
+.kotlin/
+build/
+app/build/
+dist/
+keystore/
+.android-home/
+local.properties
+*.apk
+*.ap_
+*.dex
+*.keystore
+*.jks
+.idea/
+*.iml

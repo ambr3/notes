@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Seclusa Notes</string>
+    <string name="warning_title">About this Android app</string>
+    <string name="warning_body">The web app at ambr3.github.io/notes is the recommended, most-checked version and updates itself.\n\nThis Android app was built with AI help and does not auto-update. It has no internet permission and keeps your notes separate from browser site-data clears.\n\nReminders do not work in this version. Uninstalling the app or clearing its Android storage still deletes your notes, so keep backups.</string>
+    <string name="warning_ok">OK</string>
+    <string name="saved">Saved</string>
+    <string name="save_failed">Could not save the file</string>
+    <string name="share_title">Share</string>
+    <string name="no_app">No app can open this</string>
+</resources>
