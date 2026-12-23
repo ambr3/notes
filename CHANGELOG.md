@@ -110,11 +110,6 @@ All notable changes to **Seclusa Notes**.
 
 ## 0.2.5 — 2026-11-02
 
-### Changed
-- Accept Observatory **B** on GitHub Pages; README notes why the missing
-  server headers are low practical risk for this app. Dropped unused `_headers`.
-- Bundled the MDN HTTP Observatory scan PDF.
-
 ## 0.2.4 — 2026-11-02
 
 ### Changed
