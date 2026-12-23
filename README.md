@@ -12,11 +12,11 @@ A private notebook for your phone or computer.
 
 **The web app (PWA) is the recommended, most-checked version** — it updates itself and supports reminders.
 
-An optional offline Android APK (built from `android/`) is available on [GitHub Releases](https://github.com/ambr3/notes/releases) if you want your notes kept separate from browser site-data clears:
+An optional offline Android APK (built from `android/`) is available on [GitHub Releases](https://github.com/ambr3/notes/releases) or via the F-Droid repo (`https://ambr3.github.io/fdroid/repo`) if you want your notes kept separate from browser site-data clears:
 
 - Built with AI help; the PWA is still the main version.
 - No `INTERNET` permission — Android blocks all network access.
-- Does **not** auto-update (install new releases manually) and reminders do not work in this version.
+- Does **not** auto-update on its own (update via F-Droid or install new GitHub Releases manually), and reminders do not work in this version.
 - Uninstalling the APK or clearing its Android app storage still deletes your notes, so keep backups.
 
 ### Automated scan results (MobSF)
